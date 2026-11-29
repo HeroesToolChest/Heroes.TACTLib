@@ -31,7 +31,7 @@ namespace TACTLib.Core.Product.MNDX
     }
 
     [ProductHandler(TACTProduct.HeroesOfTheStorm)]
-    public class ProductHandler_MNDX : IProductHandler
+    public partial class ProductHandler_MNDX : IProductHandler
     {
         private const int CASC_MNDX_SIGNATURE = 0x58444E4D;          // 'MNDX'
         private const int CASC_MAX_MAR_FILES = 3;
@@ -39,6 +39,11 @@ namespace TACTLib.Core.Product.MNDX
         public List<MNDXEntry> Entries;
 
         private ClientHandler Handler { get; }
+
+        // the locale part of a package name, e.g. "enus" in "mods/heroes.stormmod/enus.stormdata".
+        // Generated at build time, so it is not compiled while loading.
+        [GeneratedRegex("\\w{4}(?=\\.(storm|sc2)(data|assets))")]
+        private static partial Regex PackageLocaleRegex();
 
         [MethodImpl(MethodImplOptions.AggressiveOptimization)]
         public ProductHandler_MNDX(ClientHandler client, Stream stream)
@@ -99,7 +104,7 @@ namespace TACTLib.Core.Product.MNDX
 
             Logger.Info("MNDX", "loading file names...");
 
-            var regex = new Regex("\\w{4}(?=\\.(storm|sc2)(data|assets))", RegexOptions.Compiled);
+            var regex = PackageLocaleRegex();
             var packages = new Dictionary<int, string>();
             var packagesLocale = new Dictionary<int, Locale>();
             foreach (var result in MarFiles[0].EnumerateFiles())

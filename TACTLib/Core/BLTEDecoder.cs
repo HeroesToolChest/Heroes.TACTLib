@@ -2,7 +2,9 @@ using System;
 using System.Buffers.Binary;
 using System.IO;
 using System.IO.Compression;
+using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
+using System.Threading.Tasks;
 using TACTLib.Client;
 using TACTLib.Exceptions;
 using TACTLib.Helpers;
@@ -29,7 +31,7 @@ namespace TACTLib.Core
         }
 
         public static unsafe byte[] Decode(ClientHandler? client, Span<byte> src) {
-            if (src == null) throw new ArgumentNullException(nameof(src));
+            if (src.IsEmpty) throw new ArgumentNullException(nameof(src));
 
             var span = src;
 
@@ -78,6 +80,13 @@ namespace TACTLib.Core
                 decodedSize += block.m_decodedSize;
             }
             var output = GC.AllocateUninitializedArray<byte>(decodedSize);
+
+            if (blocks.Length > 1 && decodedSize >= ParallelDecodeMinSize)
+            {
+                DecodeBlocksInParallel(client, span, blocks, output);
+                return output;
+            }
+
             var outputSlice = output.AsSpan();
 
             for (var i = 0; i < blocks.Length; i++)
@@ -94,6 +103,74 @@ namespace TACTLib.Core
                 throw new InvalidDataException("remaining data after decoding all blocks");
             }
             return output;
+        }
+
+        /// <summary>
+        /// A file that decodes to at least this many bytes, and has more than one block, has its blocks decoded in parallel.
+        /// </summary>
+        private const int ParallelDecodeMinSize = 1024 * 1024;
+
+        // Each block is decoded on its own (decryption uses the block index, not the previous block), into its own part of the output.
+        private static unsafe void DecodeBlocksInParallel(ClientHandler? client, Span<byte> encoded, ReadOnlySpan<DataBlock> blocks, byte[] output)
+        {
+            var encodedOffsets = new int[blocks.Length];
+            var encodedSizes = new int[blocks.Length];
+            var decodedOffsets = new int[blocks.Length];
+            var decodedSizes = new int[blocks.Length];
+
+            // the same bounds checks as the sequential loop, before anything is decoded
+            var remainingEncoded = encoded;
+            Span<byte> remainingOutput = output;
+            var encodedPos = 0;
+            var decodedPos = 0;
+            for (var i = 0; i < blocks.Length; i++)
+            {
+                SpanHelper.Advance(ref remainingEncoded, blocks[i].m_encodedSize);
+                SpanHelper.Advance(ref remainingOutput, blocks[i].m_decodedSize);
+
+                encodedOffsets[i] = encodedPos;
+                encodedSizes[i] = blocks[i].m_encodedSize;
+                decodedOffsets[i] = decodedPos;
+                decodedSizes[i] = blocks[i].m_decodedSize;
+
+                encodedPos += encodedSizes[i];
+                decodedPos += decodedSizes[i];
+            }
+
+            if (!remainingOutput.IsEmpty)
+            {
+                // don't let uninitialized data leak back to caller
+                throw new InvalidDataException("remaining data after decoding all blocks");
+            }
+
+            // the error of the first block that fails, as decoding them in order would throw
+            var errors = new Exception?[blocks.Length];
+
+            fixed (byte* pEncoded = encoded)
+            fixed (byte* pOutput = output)
+            {
+                var encodedAddress = (nint)pEncoded;
+                var outputAddress = (nint)pOutput;
+
+                Parallel.For(0, encodedSizes.Length, i =>
+                {
+                    try
+                    {
+                        var blockInput = new Span<byte>((byte*)encodedAddress + encodedOffsets[i], encodedSizes[i]);
+                        var blockOutput = new Span<byte>((byte*)outputAddress + decodedOffsets[i], decodedSizes[i]);
+                        HandleDataBlock(client, blockInput, blockOutput, i);
+                    }
+                    catch (Exception e)
+                    {
+                        errors[i] = e;
+                    }
+                });
+            }
+
+            foreach (var error in errors)
+            {
+                if (error != null) ExceptionDispatchInfo.Capture(error).Throw();
+            }
         }
 
         private static void HandleDataBlock(ClientHandler? client, Span<byte> inputData, Span<byte> outputData, int blockIndex)
