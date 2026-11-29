@@ -1,6 +1,6 @@
-using CommunityToolkit.HighPerformance;
 using System.Numerics;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using TACTLib.Helpers;
 
@@ -71,7 +71,7 @@ public struct Salsa20
         if (input.Length > 64) throw new InvalidDataException("should only be one block");
 
         var hashOutput = new UIntArray();
-        var hashOutputBytes = ((ReadOnlySpan<uint>)hashOutput).AsBytes();
+        var hashOutputBytes = MemoryMarshal.AsBytes((ReadOnlySpan<uint>)hashOutput);
 
         Hash(ref hashOutput, in m_state);
         m_state[8]++;

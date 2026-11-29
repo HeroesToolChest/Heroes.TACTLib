@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Buffers.Binary;
 using System.IO.Compression;
 using System.Runtime.ExceptionServices;
@@ -27,7 +28,28 @@ public static class BLTEDecoder
         public UInt24BE m_blockCount;
     }
 
-    public static unsafe byte[] Decode(ClientHandler? client, Span<byte> src)
+    public static byte[] Decode(ClientHandler? client, Span<byte> src)
+    {
+        return DecodeCore(client, src, false, out _);
+    }
+
+    /// <summary>
+    /// Decodes into an array rented from <see cref="ArrayPool{T}.Shared"/> if the data is not too large (see <see cref="PooledMemoryStream.ShouldPool"/>).
+    /// A rented array may be longer than the decoded data. When <paramref name="isPooled"/> is <see langword="true"/>, the caller returns the array to the pool when it is done with it.
+    /// </summary>
+    /// <param name="client">The client, for the decryption keys.</param>
+    /// <param name="src">The encoded data.</param>
+    /// <param name="decodedSize">The length of the decoded data at the start of the returned array.</param>
+    /// <param name="isPooled">Whether the returned array was rented from the pool.</param>
+    /// <returns>The decoded data.</returns>
+    internal static byte[] DecodePooled(ClientHandler? client, Span<byte> src, out int decodedSize, out bool isPooled)
+    {
+        var output = DecodeCore(client, src, true, out decodedSize);
+        isPooled = PooledMemoryStream.ShouldPool(decodedSize);
+        return output;
+    }
+
+    private static unsafe byte[] DecodeCore(ClientHandler? client, Span<byte> src, bool pooled, out int decodedSize)
     {
         if (src.IsEmpty) throw new ArgumentNullException(nameof(src));
 
@@ -73,35 +95,44 @@ public static class BLTEDecoder
             };
         }
 
-        var decodedSize = 0;
+        decodedSize = 0;
         foreach (var block in blocks)
         {
             decodedSize += block.m_decodedSize;
         }
-        var output = GC.AllocateUninitializedArray<byte>(decodedSize);
 
-        if (blocks.Length > 1 && decodedSize >= ParallelDecodeMinSize)
+        pooled &= PooledMemoryStream.ShouldPool(decodedSize);
+        var output = pooled ? ArrayPool<byte>.Shared.Rent(decodedSize) : GC.AllocateUninitializedArray<byte>(decodedSize);
+        try
         {
-            DecodeBlocksInParallel(client, span, blocks, output);
+            if (blocks.Length > 1 && decodedSize >= ParallelDecodeMinSize)
+            {
+                DecodeBlocksInParallel(client, span, blocks, output, decodedSize);
+                return output;
+            }
+
+            var outputSlice = output.AsSpan(0, decodedSize);
+
+            for (var i = 0; i < blocks.Length; i++)
+            {
+                var block = blocks[i];
+                var encodedBlockData = SpanHelper.Advance(ref span, block.m_encodedSize);
+                var blockOutput = SpanHelper.Advance(ref outputSlice, block.m_decodedSize);
+                HandleDataBlock(client, encodedBlockData, blockOutput, i);
+            }
+
+            if (!outputSlice.IsEmpty)
+            {
+                // don't let uninitialized data leak back to caller
+                throw new InvalidDataException("remaining data after decoding all blocks");
+            }
             return output;
         }
-
-        var outputSlice = output.AsSpan();
-
-        for (var i = 0; i < blocks.Length; i++)
+        catch
         {
-            var block = blocks[i];
-            var encodedBlockData = SpanHelper.Advance(ref span, block.m_encodedSize);
-            var blockOutput = SpanHelper.Advance(ref outputSlice, block.m_decodedSize);
-            HandleDataBlock(client, encodedBlockData, blockOutput, i);
+            if (pooled) ArrayPool<byte>.Shared.Return(output);
+            throw;
         }
-
-        if (!outputSlice.IsEmpty)
-        {
-            // don't let uninitialized data leak back to caller
-            throw new InvalidDataException("remaining data after decoding all blocks");
-        }
-        return output;
     }
 
     /// <summary>
@@ -110,7 +141,7 @@ public static class BLTEDecoder
     private const int ParallelDecodeMinSize = 1024 * 1024;
 
     // Each block is decoded on its own (decryption uses the block index, not the previous block), into its own part of the output.
-    private static unsafe void DecodeBlocksInParallel(ClientHandler? client, Span<byte> encoded, ReadOnlySpan<DataBlock> blocks, byte[] output)
+    private static unsafe void DecodeBlocksInParallel(ClientHandler? client, Span<byte> encoded, ReadOnlySpan<DataBlock> blocks, byte[] output, int decodedSize)
     {
         var encodedOffsets = new int[blocks.Length];
         var encodedSizes = new int[blocks.Length];
@@ -119,7 +150,7 @@ public static class BLTEDecoder
 
         // the same bounds checks as the sequential loop, before anything is decoded
         var remainingEncoded = encoded;
-        Span<byte> remainingOutput = output;
+        var remainingOutput = output.AsSpan(0, decodedSize);
         var encodedPos = 0;
         var decodedPos = 0;
         for (var i = 0; i < blocks.Length; i++)

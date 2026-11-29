@@ -1,4 +1,3 @@
-using CommunityToolkit.HighPerformance;
 using System.Runtime.InteropServices;
 
 namespace TACTLib.Helpers;
@@ -52,7 +51,7 @@ public static class Extensions
         if (count == 0) return Array.Empty<T>();
 
         var result = new T[count];
-        stream.DefinitelyRead(result.AsSpan().AsBytes());
+        stream.DefinitelyRead(MemoryMarshal.AsBytes(result.AsSpan()));
         return result;
     }
 
@@ -64,7 +63,7 @@ public static class Extensions
     /// <typeparam name="T">Struct type</typeparam>
     public static void Write<T>(this BinaryWriter writer, T @struct) where T : unmanaged
     {
-        var bytes = MemoryMarshal.CreateReadOnlySpan(ref @struct, 1).AsBytes();
+        var bytes = MemoryMarshal.AsBytes(MemoryMarshal.CreateReadOnlySpan(ref @struct, 1));
         writer.Write(bytes);
     }
 
@@ -76,7 +75,7 @@ public static class Extensions
     /// <typeparam name="T">Struct type</typeparam>
     public static void WriteStructArray<T>(this BinaryWriter writer, T[] @struct) where T : unmanaged
     {
-        var bytes = @struct.AsSpan().AsBytes();
+        var bytes = MemoryMarshal.AsBytes(@struct.AsSpan());
         writer.Write(bytes);
     }
 

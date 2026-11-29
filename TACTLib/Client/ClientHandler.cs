@@ -1,6 +1,5 @@
-﻿using System.Diagnostics.CodeAnalysis;
-using TACTLib.Agent;
-using TACTLib.Agent.Protobuf;
+﻿using System.Buffers;
+using System.Diagnostics.CodeAnalysis;
 using TACTLib.Config;
 using TACTLib.Container;
 using TACTLib.Core;
@@ -14,69 +13,81 @@ using TACTLib.Protocol.NGDP;
 
 namespace TACTLib.Client;
 
-public class ClientHandler
+public class ClientHandler : IDisposable
 {
     /// <summary>
     /// The <see cref="Product"/> that this container belongs to.
     /// </summary>
     public TACTProduct Product => ProductHelpers.TryGetProductFromUID(ProductCode);
 
-    public readonly string? ProductCode = null;
+    public string? ProductCode { get; private set; }
 
     /// <summary>
     /// The installation info of the container
     /// </summary>
-    public readonly InstallationInfo InstallationInfo;
+    public InstallationInfo InstallationInfo { get; private set; } = null!;
 
     /// <summary>
     /// The installation info of the container
     /// </summary>
-    public readonly InstallationInfoFile? InstallationInfoFile;
+    public InstallationInfoFile? InstallationInfoFile { get; private set; }
 
     /// <summary>Container handler</summary>
-    public readonly IContainerHandler? ContainerHandler;
+    public IContainerHandler? ContainerHandler { get; private set; }
 
     /// <summary>Encoding table handler</summary>
-    public readonly EncodingHandler? EncodingHandler;
+    public EncodingHandler? EncodingHandler { get; private set; }
 
     /// <summary>Configuration handler</summary>
-    public readonly ConfigHandler ConfigHandler;
+    public ConfigHandler ConfigHandler { get; private set; } = null!;
 
     /// <summary>Product specific Root File handler</summary>
-    public readonly IProductHandler? ProductHandler;
+    public IProductHandler? ProductHandler { get; private set; }
 
-    /// <summary>BNA Agent DB</summary>
-    /// <seealso cref="ClientCreateArgs.ProductDatabaseFilename"/>
-    public readonly ProductInstall? AgentProduct;
-
-    public readonly ICDNClient? CDNClient;
+    public ICDNClient? CDNClient { get; private set; }
 
     /// <summary>The base path of the container. E.g where the game executables are.</summary>
-    public readonly string BasePath;
+    public string BasePath { get; private set; } = "";
 
     public readonly ClientCreateArgs CreateArgs;
 
-    public readonly CDNIndexHandler? CDNIndex;
+    public CDNIndexHandler? CDNIndex { get; private set; }
 
     private bool _seenNonResidentAsset;
 
+    // false when the CDN index is shared from another instance, which then closes it
+    private bool _ownsCDNIndex;
+
+    private bool _disposed;
+
     public ClientHandler(string? basePath, ClientCreateArgs createArgs)
+        : this(createArgs)
+    {
+        // completes synchronously when useAsync is false
+        InitializeAsync(basePath, false, CancellationToken.None).GetAwaiter().GetResult();
+    }
+
+    private ClientHandler(ClientCreateArgs createArgs)
     {
         CreateArgs = createArgs;
+    }
 
-        if (basePath == "?autodetect")
-        {
-            using var _ = new PerfCounter("AgentDatabase::ctor`string`bool");
-            try
-            {
-                basePath = new AgentDatabase().Data.ProductInstall.FirstOrDefault(x => x.ProductCode == CreateArgs.Product)?.Settings?.InstallPath;
-            }
-            catch
-            {
-                basePath = "";
-            }
-        }
+    /// <summary>
+    /// Creates a <see cref="ClientHandler"/> the same as the constructor, but downloads (for an online or remote storage) asynchronously.
+    /// </summary>
+    /// <param name="basePath">The base path of the game installation, or <see langword="null"/> for a remote storage.</param>
+    /// <param name="createArgs">How to load the storage.</param>
+    /// <param name="cancellationToken">A token to cancel the downloads.</param>
+    /// <returns>The loaded <see cref="ClientHandler"/>.</returns>
+    public static async Task<ClientHandler> CreateAsync(string? basePath, ClientCreateArgs createArgs, CancellationToken cancellationToken = default)
+    {
+        var handler = new ClientHandler(createArgs);
+        await handler.InitializeAsync(basePath, true, cancellationToken).ConfigureAwait(false);
+        return handler;
+    }
 
+    private async Task InitializeAsync(string? basePath, bool useAsync, CancellationToken cancellationToken)
+    {
         BasePath = basePath ?? ""; // should it be empty string? lol
         ProductCode = CreateArgs.Product;
 
@@ -103,9 +114,10 @@ public class ClientHandler
                     Logger.Warn("Core", $"Failed reading .flavor.info file! {ex.Message}");
                 }
             }
-
-            ProductCode ??= ProductHelpers.TryGetUIDFromProduct(ProductHelpers.TryGetProductFromLocalInstall(BasePath));
         }
+
+        // only Heroes of the Storm is loaded, so it is the product when none is given
+        ProductCode ??= "hero";
 
         if (Product == TACTProduct.Unknown)
         {
@@ -133,17 +145,13 @@ public class ClientHandler
         else
         {
             NGDPClientBase ngdpClient;
-            if (createArgs.CustomNGDPClient != null)
+            if (CreateArgs.CustomNGDPClient != null)
             {
-                ngdpClient = createArgs.CustomNGDPClient;
+                ngdpClient = CreateArgs.CustomNGDPClient;
             }
             else if (CreateArgs.OnlineRootHost.StartsWith("https:"))
             {
                 ngdpClient = new RibbitHttpClient(CreateArgs.OnlineRootHost);
-            }
-            else if (CreateArgs.OnlineRootHost.StartsWith("ribbit:"))
-            {
-                ngdpClient = new RibbitTcpClient(CreateArgs.OnlineRootHost);
             }
             else
             {
@@ -151,7 +159,9 @@ public class ClientHandler
             }
 
             using var _ = new PerfCounter("NGDPClientBase::CreateInstallationInfo`string`string");
-            var installationInfoData = ngdpClient.CreateInstallationInfo(GetProduct()!, CreateArgs.OnlineRegion);
+            var installationInfoData = useAsync
+                ? await ngdpClient.CreateInstallationInfoAsync(GetProduct()!, CreateArgs.OnlineRegion, cancellationToken).ConfigureAwait(false)
+                : ngdpClient.CreateInstallationInfo(GetProduct()!, CreateArgs.OnlineRegion);
             InstallationInfo = new InstallationInfo(installationInfoData);
         }
 
@@ -174,26 +184,8 @@ public class ClientHandler
 
         if (CreateArgs.Online)
         {
-            CDNClient = createArgs.CustomCDNClient ?? new HttpCDNClient(null);
+            CDNClient = CreateArgs.CustomCDNClient ?? new HttpCDNClient(null);
             CDNClient.SetClientHandler(this);
-        }
-
-        // try to load the agent database and use the selected language if we don't already have one specified
-        if (CreateArgs.UseContainer)
-        {
-            AgentProduct = TryGetAgentDatabase();
-            if (AgentProduct != null)
-            {
-                if (string.IsNullOrWhiteSpace(CreateArgs.TextLanguage))
-                {
-                    CreateArgs.TextLanguage = AgentProduct.Settings.SelectedTextLanguage;
-                }
-
-                if (string.IsNullOrWhiteSpace(CreateArgs.SpeechLanguage))
-                {
-                    CreateArgs.SpeechLanguage = AgentProduct.Settings.SelectedSpeechLanguage;
-                }
-            }
         }
 
         if (string.IsNullOrEmpty(CreateArgs.TextLanguage) && string.IsNullOrEmpty(CreateArgs.SpeechLanguage))
@@ -215,47 +207,88 @@ public class ClientHandler
 
         Logger.Info("CASC", $"{Product} build {InstallationInfo.Values["Version"]}");
 
-        if (CreateArgs.UseContainer)
+        try
         {
-            Logger.Info("CASC", "Initializing...");
-            using var _ = new PerfCounter("ContainerHandler::ctor`ClientHandler");
-            ContainerHandler = new ContainerHandler(this);
-        }
-
-        using (var _ = new PerfCounter("ConfigHandler::ctor`ClientHandler"))
-            ConfigHandler = ConfigHandler.ForDynamicContainer(this);
-
-        if (CreateArgs.Online)
-        {
-            if (CanShareCDNData(CreateArgs.TryShareCDNIndexWithHandler))
+            if (CreateArgs.UseContainer)
             {
-                CDNIndex = CreateArgs.TryShareCDNIndexWithHandler.CDNIndex;
+                Logger.Info("CASC", "Initializing...");
+                using var _ = new PerfCounter("ContainerHandler::ctor`ClientHandler");
+                ContainerHandler = new ContainerHandler(this);
             }
-            else
+
+            using (var _ = new PerfCounter("ConfigHandler::ctor`ClientHandler"))
+                ConfigHandler = await ConfigHandler.CreateAsync(this, useAsync, cancellationToken).ConfigureAwait(false);
+
+            if (CreateArgs.Online)
             {
-                using var _ = new PerfCounter("CDNIndexHandler::Initialize`ClientHandler");
-                CDNIndex = CDNIndexHandler.Initialize(this);
+                if (CanShareCDNData(CreateArgs.TryShareCDNIndexWithHandler))
+                {
+                    CDNIndex = CreateArgs.TryShareCDNIndexWithHandler.CDNIndex;
+                }
+                else
+                {
+                    using var _ = new PerfCounter("CDNIndexHandler::Initialize`ClientHandler");
+                    CDNIndex = await CDNIndexHandler.InitializeAsync(this, useAsync, cancellationToken).ConfigureAwait(false);
+                    _ownsCDNIndex = true;
+                }
+            }
+
+            // for testing local cdn index init but remote data:
+            //ContainerHandler = null;
+
+            using (var _ = new PerfCounter("EncodingHandler::ctor`ClientHandler"))
+                EncodingHandler = await CreateEncodingHandlerAsync(useAsync, cancellationToken).ConfigureAwait(false);
+
+            if (CreateArgs.LoadRoot)
+            {
+                ProductHandler = await CreateProductHandlerAsync(useAsync, cancellationToken).ConfigureAwait(false);
             }
         }
-
-        // for testing local cdn index init but remote data:
-        //ContainerHandler = null;
-
-        using (var _ = new PerfCounter("EncodingHandler::ctor`ClientHandler"))
-            EncodingHandler = new EncodingHandler(this);
-
-        if (CreateArgs.LoadRoot)
+        catch
         {
-            ProductHandler = CreateProductHandler();
+            // the caller never gets this instance, so the data files are closed here
+            Dispose();
+            throw;
         }
 
         Logger.Info("CASC", "Ready");
     }
 
+    /// <summary>
+    /// Closes the local data files, and the CDN index file if this instance opened it (not one shared from <see cref="ClientCreateArgs.TryShareCDNIndexWithHandler"/>).
+    /// Opening a file afterwards throws an <see cref="ObjectDisposedException"/>.
+    /// </summary>
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+
+        ContainerHandler?.Dispose();
+        if (_ownsCDNIndex) CDNIndex?.Dispose();
+
+        GC.SuppressFinalize(this);
+    }
+
     public IProductHandler? CreateProductHandler()
     {
+        // completes synchronously when useAsync is false
+        return CreateProductHandlerAsync(false, CancellationToken.None).GetAwaiter().GetResult();
+    }
+
+    private async Task<IProductHandler?> CreateProductHandlerAsync(bool useAsync, CancellationToken cancellationToken)
+    {
         using var _ = new PerfCounter("ProductHandlerFactory::GetHandler`TACTProduct`ClientHandler`Stream");
-        return ProductHandlerFactory.GetHandler(Product, this, OpenCKey(ConfigHandler.BuildConfig.Root.ContentKey));
+        var root = await OpenCKeyCoreAsync(ConfigHandler.BuildConfig.Root.ContentKey, useAsync, cancellationToken).ConfigureAwait(false);
+        return ProductHandlerFactory.GetHandler(Product, this, root);
+    }
+
+    private async Task<EncodingHandler> CreateEncodingHandlerAsync(bool useAsync, CancellationToken cancellationToken)
+    {
+        var buildConfig = ConfigHandler.BuildConfig;
+        var stream = await OpenEKeyCoreAsync(buildConfig.Encoding.EncodingKey, buildConfig.EncodingSize!.EncodedSize, useAsync, cancellationToken).ConfigureAwait(false);
+
+        // the handler closes the stream
+        return new EncodingHandler(stream);
     }
 
     private bool CanShareCDNData([NotNullWhen(true)] ClientHandler? other)
@@ -287,14 +320,42 @@ public class ClientHandler
     }
 
     public Stream? OpenEKey(FullEKey fullEKey, int eSize)
+    {
+        // completes synchronously when useAsync is false
+        return OpenEKeyCoreAsync(fullEKey, eSize, false, CancellationToken.None).GetAwaiter().GetResult();
+    }
+
+    /// <summary>
+    /// Opens a file by its encoding key, the same as <see cref="OpenEKey"/>, but downloads it (if it is not local) asynchronously.
+    /// </summary>
+    public Task<Stream?> OpenEKeyAsync(FullEKey fullEKey, int eSize, CancellationToken cancellationToken = default)
+    {
+        return OpenEKeyCoreAsync(fullEKey, eSize, true, cancellationToken).AsTask();
+    }
+
+    public Stream? OpenCKey(CKey key)
+    {
+        // completes synchronously when useAsync is false
+        return OpenCKeyCoreAsync(key, false, CancellationToken.None).GetAwaiter().GetResult();
+    }
+
+    /// <summary>
+    /// Opens a file by its content key, the same as <see cref="OpenCKey"/>, but downloads it (if it is not local) asynchronously.
+    /// </summary>
+    public Task<Stream?> OpenCKeyAsync(CKey key, CancellationToken cancellationToken = default)
+    {
+        return OpenCKeyCoreAsync(key, true, cancellationToken).AsTask();
+    }
+
+    private async ValueTask<Stream?> OpenEKeyCoreAsync(FullEKey fullEKey, int eSize, bool useAsync, CancellationToken cancellationToken)
     {  // ekey = value of ckey in encoding table
         var fromContainer = TryOpenEKeyFromContainer(fullEKey, eSize);
         if (fromContainer != null) return fromContainer;
 
-        return TryOpenEKeyFromRemote(fullEKey, eSize);
+        return await TryOpenEKeyFromRemoteAsync(fullEKey, eSize, useAsync, cancellationToken).ConfigureAwait(false);
     }
 
-    public Stream? OpenCKey(CKey key)
+    private async ValueTask<Stream?> OpenCKeyCoreAsync(CKey key, bool useAsync, CancellationToken cancellationToken)
     {
         // todo: EncodingHandler can't be null after constructor has finished, but can be during init
         if (EncodingHandler != null && EncodingHandler.TryGetEncodingEntry(key, out var eKeys) && eKeys.Length > 0)
@@ -310,13 +371,13 @@ public class ClientHandler
 
             // oopsie. it aint resident in local apparently. lets just try first from other sources
             var first = eKeys[0];
-            return TryOpenEKeyFromRemote(first, EncodingHandler.GetEncodedSize(first));
+            return await TryOpenEKeyFromRemoteAsync(first, EncodingHandler.GetEncodedSize(first), useAsync, cancellationToken).ConfigureAwait(false);
         }
 
-        return TryOpenRemoteLooseFile(key);
+        return await TryOpenRemoteLooseFileAsync(key, useAsync, cancellationToken).ConfigureAwait(false);
     }
 
-    private Stream? TryOpenEKeyListFromContainer(ReadOnlySpan<FullEKey> eKeys)
+    private MemoryStream? TryOpenEKeyListFromContainer(ReadOnlySpan<FullEKey> eKeys)
     {
         if (ContainerHandler == null) return null;
         if (EncodingHandler == null) return null; // cant get here but okay
@@ -329,7 +390,7 @@ public class ClientHandler
         return null;
     }
 
-    private Stream? TryOpenEKeyFromContainer(FullEKey fullEKey, int eSize)
+    private MemoryStream? TryOpenEKeyFromContainer(FullEKey fullEKey, int eSize)
     {
         if (ContainerHandler == null) return null;
         if (!ContainerHandler.CheckResidency(fullEKey)) return null;
@@ -347,42 +408,62 @@ public class ClientHandler
         return null;
     }
 
-    private Stream? OpenEKeyFromContainer(FullEKey fullEKey, int eSize)
+    private MemoryStream? OpenEKeyFromContainer(FullEKey fullEKey, int eSize)
     {  // ekey = value of ckey in encoding table
         if (ContainerHandler == null) return null;
-        var fromContainer = ContainerHandler.OpenEKey(fullEKey, eSize);
-        if (fromContainer == null) throw new Exception($"failed to load local file {fullEKey.ToHexString()} (it was marked resident)");
-        return TryDecodeToStream(fromContainer);
+
+        if (ContainerHandler is not ContainerHandler localContainer)
+        {
+            var fromContainer = ContainerHandler.OpenEKey(fullEKey, eSize);
+            if (fromContainer == null) throw new Exception($"failed to load local file {fullEKey.ToHexString()} (it was marked resident)");
+            return TryDecodeToStream(fromContainer);
+        }
+
+        // the encoded data is only needed until it is decoded, so it is read into a pooled array (unless it is large)
+        var encodedData = localContainer.OpenEKeyPooled(fullEKey, out var isPooled);
+        if (encodedData == null) throw new Exception($"failed to load local file {fullEKey.ToHexString()} (it was marked resident)");
+        try
+        {
+            return TryDecodeToStream(encodedData);
+        }
+        finally
+        {
+            if (isPooled) ArrayPool<byte>.Shared.Return(encodedData.Value.Array!);
+        }
     }
 
-    private Stream? TryOpenEKeyFromRemote(FullEKey fullEKey, int eSize)
+    private async ValueTask<Stream?> TryOpenEKeyFromRemoteAsync(FullEKey fullEKey, int eSize, bool useAsync, CancellationToken cancellationToken)
     {
         if (!CreateArgs.Online) return null;
 
-        var archiveResult = TryOpenRemoteArchivedFile(fullEKey);
+        var archiveResult = await TryOpenRemoteArchivedFileAsync(fullEKey, useAsync, cancellationToken).ConfigureAwait(false);
         if (archiveResult != null) return archiveResult;
 
-        var looseResult = TryOpenRemoteLooseFile(fullEKey);
+        var looseResult = await TryOpenRemoteLooseFileAsync(fullEKey, useAsync, cancellationToken).ConfigureAwait(false);
         if (looseResult != null) return looseResult;
 
         // doesnt exist
         return null;
     }
 
-    private Stream? TryOpenRemoteArchivedFile(FullEKey fullEKey)
+    private async ValueTask<Stream?> TryOpenRemoteArchivedFileAsync(FullEKey fullEKey, bool useAsync, CancellationToken cancellationToken)
     {
         if (CDNIndex == null) return null;
         if (!CDNIndex.TryGetIndexEntry(fullEKey, out var cdnIdx)) return null;
-        var encodedData = CDNIndex.OpenIndexEntry(cdnIdx);
+        var encodedData = useAsync
+            ? await CDNIndex.OpenIndexEntryAsync(cdnIdx, cancellationToken).ConfigureAwait(false)
+            : CDNIndex.OpenIndexEntry(cdnIdx);
         if (encodedData == null) throw new Exception($"failed to fetch archived cdn file {fullEKey.ToHexString()}");
         return TryDecodeToStream(encodedData);
     }
 
-    private Stream? TryOpenRemoteLooseFile(FullEKey fullKey)
+    private async ValueTask<Stream?> TryOpenRemoteLooseFileAsync(FullEKey fullKey, bool useAsync, CancellationToken cancellationToken)
     {
         if (CDNIndex == null) return null;
         if (!CDNIndex.IsLooseFile(fullKey)) return null;
-        var encodedData = CDNClient!.FetchLooseData(fullKey);
+        var encodedData = useAsync
+            ? await CDNClient!.FetchLooseDataAsync(fullKey, cancellationToken).ConfigureAwait(false)
+            : CDNClient!.FetchLooseData(fullKey);
         if (encodedData == null) throw new Exception($"failed to fetch loose cdn file {fullKey.ToHexString()}");
         return TryDecodeToStream(encodedData);
     }
@@ -390,10 +471,27 @@ public class ClientHandler
     private MemoryStream? TryDecodeToStream(ArraySegment<byte>? data)
     {
         if (data == null) return null;
-        return new MemoryStream(BLTEDecoder.Decode(this, data.Value.AsSpan()), false);
+
+        // a pooled array goes back to the pool when the caller disposes the stream
+        var decoded = BLTEDecoder.DecodePooled(this, data.Value.AsSpan(), out var decodedSize, out var isPooled);
+        return isPooled ? new PooledMemoryStream(decoded, decodedSize) : new MemoryStream(decoded, 0, decodedSize, false);
     }
 
     public Stream? OpenConfigKey(string key)
+    {
+        // completes synchronously when useAsync is false
+        return OpenConfigKeyCoreAsync(key, false, CancellationToken.None).GetAwaiter().GetResult();
+    }
+
+    /// <summary>
+    /// Opens a config file, the same as <see cref="OpenConfigKey"/>, but downloads it (if it is not local) asynchronously.
+    /// </summary>
+    public Task<Stream?> OpenConfigKeyAsync(string key, CancellationToken cancellationToken = default)
+    {
+        return OpenConfigKeyCoreAsync(key, true, cancellationToken).AsTask();
+    }
+
+    private async ValueTask<Stream?> OpenConfigKeyCoreAsync(string key, bool useAsync, CancellationToken cancellationToken)
     {
         if (ContainerHandler is ContainerHandler dynamicContainer)
         {
@@ -411,7 +509,9 @@ public class ClientHandler
 
         if (CreateArgs.Online)
         {
-            var data = CDNClient!.FetchConfig(key);
+            var data = useAsync
+                ? await CDNClient!.FetchConfigAsync(key, cancellationToken).ConfigureAwait(false)
+                : CDNClient!.FetchConfig(key);
             return data == null ? null : new MemoryStream(data);
         }
 
@@ -430,27 +530,5 @@ public class ClientHandler
 
         var code = string.IsNullOrEmpty(productCode) ? "" : $" (\"{productCode}\")";
         throw new NotSupportedException($"Product {product}{code} is not supported. Only {TACTProduct.HeroesOfTheStorm} can be loaded.");
-    }
-
-    /// <summary>
-    /// Tries to load an agent database for the current product
-    /// </summary>
-    public ProductInstall? TryGetAgentDatabase()
-    {
-        try
-        {
-            var dbPath = Path.Combine(BasePath, CreateArgs.ProductDatabaseFilename);
-            if (File.Exists(dbPath))
-            {
-                using var _ = new PerfCounter("AgentDatabase::ctor`string`bool");
-                return new AgentDatabase(dbPath).Data.ProductInstall.FirstOrDefault(x => x.ProductCode == ProductCode);
-            }
-        }
-        catch (Exception ex)
-        {
-            Logger.Warn("Core", $"Failed loading Agent DB. {ex.Message}. This can be ignored.");
-        }
-
-        return null;
     }
 }

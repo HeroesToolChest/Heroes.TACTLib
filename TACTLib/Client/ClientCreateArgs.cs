@@ -58,12 +58,6 @@ public record ClientCreateArgs
     public string OnlineRegion { get; set; } = "us";
 
     /// <summary>
-    /// Name of the product database file
-    /// </summary>
-    /// <seealso cref="TACTLib.Agent.AgentDatabase"/>
-    public string ProductDatabaseFilename { get; set; } = ".product.db";
-
-    /// <summary>
     /// Name of the installation info file
     /// </summary>
     /// <seealso cref="TACTLib.Config.InstallationInfo"/>

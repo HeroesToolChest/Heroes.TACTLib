@@ -16,7 +16,7 @@ public abstract class NGDPClientBase
 
     public async Task<List<Dictionary<string, string>>> GetKVAsync(string query, CancellationToken cancellationToken = default)
     {
-        var responseString = await GetAsync(query, cancellationToken);
+        var responseString = await GetAsync(query, cancellationToken).ConfigureAwait(false);
         using var streamReader = new StringReader(responseString);
         return InstallationInfo.ParseToDict(streamReader);
     }
@@ -41,11 +41,11 @@ public abstract class NGDPClientBase
     public Task<List<Dictionary<string, string>>> GetBGDLsAsync(string product, CancellationToken cancellationToken = default) => GetKVAsync(GetBGDLsQuery(product), cancellationToken);
 
     public async Task<Dictionary<string, string>?> GetVersionAsync(string product, string region, CancellationToken cancellationToken = default) =>
-        (await GetVersionsAsync(product, cancellationToken)).FirstOrDefault(x => x["Region"] == region);
+        (await GetVersionsAsync(product, cancellationToken).ConfigureAwait(false)).FirstOrDefault(x => x["Region"] == region);
     public async Task<Dictionary<string, string>?> GetCDNAsync(string product, string region, CancellationToken cancellationToken = default) =>
-        (await GetCDNsAsync(product, cancellationToken)).FirstOrDefault(x => x["Name"] == region);
+        (await GetCDNsAsync(product, cancellationToken).ConfigureAwait(false)).FirstOrDefault(x => x["Name"] == region);
     public async Task<Dictionary<string, string>?> GetBGDLAsync(string product, string region, CancellationToken cancellationToken = default) =>
-        (await GetBGDLsAsync(product, cancellationToken)).FirstOrDefault(x => x["Region"] == region);
+        (await GetBGDLsAsync(product, cancellationToken).ConfigureAwait(false)).FirstOrDefault(x => x["Region"] == region);
 
     private static readonly Dictionary<string, string> RenameMapVersions = new Dictionary<string, string>
     {
@@ -68,6 +68,23 @@ public abstract class NGDPClientBase
         var cdns = GetCDN(product, region);
         var version = GetVersion(product, region);
 
+        return CreateInstallationInfo(version, cdns);
+    }
+
+    public async Task<Dictionary<string, string>> CreateInstallationInfoAsync(string product, string region, CancellationToken cancellationToken = default)
+    {
+        // the two queries do not depend on each other
+        var cdnsTask = GetCDNAsync(product, region, cancellationToken);
+        var versionTask = GetVersionAsync(product, region, cancellationToken);
+
+        var cdns = await cdnsTask.ConfigureAwait(false);
+        var version = await versionTask.ConfigureAwait(false);
+
+        return CreateInstallationInfo(version, cdns);
+    }
+
+    private static Dictionary<string, string> CreateInstallationInfo(Dictionary<string, string>? version, Dictionary<string, string>? cdns)
+    {
         var map = new Dictionary<string, string>();
 
         if (version != null)

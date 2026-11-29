@@ -1,7 +1,5 @@
-using CommunityToolkit.HighPerformance;
 using Microsoft.Win32.SafeHandles;
 using System.Diagnostics;
-using System.Diagnostics.CodeAnalysis;
 using System.Runtime.InteropServices;
 using TACTLib.Client;
 using TACTLib.Container;
@@ -18,29 +16,58 @@ public struct IndexEntry
     public uint Size;
 }
 
-[SuppressMessage("ReSharper", "InconsistentNaming")]
-public class CDNIndexHandler
+public class CDNIndexHandler : IDisposable
 {
     private readonly ClientHandler Client;
     private readonly List<string> Archives;
-    private readonly IntermediateIndexEntry[][][]? IntermediateArchiveIndices;
+    private IntermediateIndexEntry[][][]? IntermediateArchiveIndices;
 
     private readonly Dictionary<FullKey, IndexEntry> CDNIndexMap;
 
     private FixedFooter ArchiveGroupFooter;
-    private SafeFileHandle ArchiveGroupFileHandle = new SafeFileHandle();
-    private FullKey[] ArchiveGroupPageLastEKeys = Array.Empty<FullKey>();
+    private SafeFileHandle ArchiveGroupFileHandle = new();
+    private FullKey[] ArchiveGroupPageLastEKeys = [];
 
-    private LooseFileEntry[][] LooseFilesPages = Array.Empty<LooseFileEntry[]>();
-    private FullKey[] LooseFilesLastEKeys = Array.Empty<FullKey>();
+    private LooseFileEntry[][] LooseFilesPages = [];
+    private FullKey[] LooseFilesLastEKeys = [];
 
     private const int ARCHIVE_ID_GROUP = -1;
     private const int ARCHIVE_ID_LOOSE = -2;
 
     public static CDNIndexHandler Initialize(ClientHandler clientHandler)
     {
+        // completes synchronously when useAsync is false
+        return InitializeAsync(clientHandler, false, CancellationToken.None).GetAwaiter().GetResult();
+    }
+
+    public static Task<CDNIndexHandler> InitializeAsync(ClientHandler clientHandler, CancellationToken cancellationToken = default)
+    {
+        return InitializeAsync(clientHandler, true, cancellationToken);
+    }
+
+    internal static async Task<CDNIndexHandler> InitializeAsync(ClientHandler clientHandler, bool useAsync, CancellationToken cancellationToken)
+    {
         var handler = new CDNIndexHandler(clientHandler);
+        try
+        {
+            await handler.LoadAsync(useAsync, cancellationToken).ConfigureAwait(false);
+        }
+        catch
+        {
+            // the caller never gets the handler, so the group index file is closed here
+            handler.Dispose();
+            throw;
+        }
         return handler;
+    }
+
+    /// <summary>
+    /// Closes the local archive group index file, if one was opened.
+    /// </summary>
+    public void Dispose()
+    {
+        ArchiveGroupFileHandle.Dispose();
+        GC.SuppressFinalize(this);
     }
 
     private CDNIndexHandler(ClientHandler client)
@@ -48,9 +75,14 @@ public class CDNIndexHandler
         Client = client;
         Archives = Client.ConfigHandler.CDNConfig.Archives;
         CDNIndexMap = new Dictionary<FullKey, IndexEntry>(CASCKeyComparer.Instance);
+    }
+
+    private async Task LoadAsync(bool useAsync, CancellationToken cancellationToken)
+    {
+        var client = Client;
 
         // load loose files index so we dont have to hit the cdn just to get 404'd
-        OpenOrDownloadIndexFile(client.ConfigHandler.CDNConfig.Values["file-index"][0], ARCHIVE_ID_LOOSE);
+        await OpenOrDownloadIndexFileAsync(client.ConfigHandler.CDNConfig.Values["file-index"][0], ARCHIVE_ID_LOOSE, useAsync, cancellationToken).ConfigureAwait(false);
 
         var archiveGroupHash = client.ConfigHandler.CDNConfig.Values["archive-group"][0];
         if (LoadGroupIndexFile(archiveGroupHash))
@@ -68,11 +100,25 @@ public class CDNIndexHandler
         }
 
         IntermediateArchiveIndices = new IntermediateIndexEntry[Archives.Count][][];
-        if (client.CreateArgs.ParallelCDNIndexLoading)
+        if (useAsync)
+        {
+            // each index is parsed into its own slot, so they can be downloaded at the same time
+            var parallelOptions = new ParallelOptions
+            {
+                MaxDegreeOfParallelism = client.CreateArgs.ParallelCDNIndexLoading ? client.CreateArgs.MaxCDNIndexLoadingParallelism : 1,
+                CancellationToken = cancellationToken
+            };
+            await Parallel.ForEachAsync(Enumerable.Range(0, Archives.Count), parallelOptions, async (index, token) =>
+            {
+                await OpenOrDownloadIndexFileAsync(Archives[index], index, true, token).ConfigureAwait(false);
+            }).ConfigureAwait(false);
+        }
+        else if (client.CreateArgs.ParallelCDNIndexLoading)
         {
             Parallel.ForEach(Archives, new ParallelOptions
             {
-                MaxDegreeOfParallelism = client.CreateArgs.MaxCDNIndexLoadingParallelism
+                MaxDegreeOfParallelism = client.CreateArgs.MaxCDNIndexLoadingParallelism,
+                CancellationToken = cancellationToken
             }, (archive, _, index) =>
             {
                 OpenOrDownloadIndexFile(archive, (int)index);
@@ -143,37 +189,52 @@ public class CDNIndexHandler
         if (!File.Exists(path)) return false;
 
         ArchiveGroupFileHandle = File.OpenHandle(path);
-        var length = (int)RandomAccess.GetLength(ArchiveGroupFileHandle);
-
-        var maxFooterSize = FixedFooter.SIZE + FixedFooter.MAX_CHECKSUM_SIZE; // (we only care about the end checksum, not start)
-        var maxFooterBuffer = new byte[maxFooterSize];
-        var readHeaderSize = RandomAccess.Read(ArchiveGroupFileHandle, maxFooterBuffer, length - maxFooterSize);
-        if (readHeaderSize != maxFooterSize)
+        try
         {
-            throw new IOException($"short footer read: {readHeaderSize} bytes (expected {maxFooterSize})");
-        }
+            var length = (int)RandomAccess.GetLength(ArchiveGroupFileHandle);
 
-        using (var maxFooterReader = new BinaryReader(new MemoryStream(maxFooterBuffer)))
+            var maxFooterSize = FixedFooter.SIZE + FixedFooter.MAX_CHECKSUM_SIZE; // (we only care about the end checksum, not start)
+            var maxFooterBuffer = new byte[maxFooterSize];
+            var readHeaderSize = RandomAccess.Read(ArchiveGroupFileHandle, maxFooterBuffer, length - maxFooterSize);
+            if (readHeaderSize != maxFooterSize)
+            {
+                throw new IOException($"short footer read: {readHeaderSize} bytes (expected {maxFooterSize})");
+            }
+
+            using (var maxFooterReader = new BinaryReader(new MemoryStream(maxFooterBuffer)))
+            {
+                ArchiveGroupFooter = ReadFooter(maxFooterReader);
+            }
+
+            GetTableParameters(ArchiveGroupFooter, length, out var pageSize, out var pageCount);
+
+            if (ArchiveGroupFooter.m_sizeBytes != 4 || ArchiveGroupFooter.m_offsetBytes != 6)
+            {
+                // e.g. Heroes of the Storm's group index has 5 byte offsets, which ArchiveGroupEntry can't read; the archive indices are loaded instead
+                Logger.Warn("CDN", $"Archive group index {hash} has an unsupported entry format (size bytes: {ArchiveGroupFooter.m_sizeBytes}, offset bytes: {ArchiveGroupFooter.m_offsetBytes}). Loading the archive indices instead.");
+                ArchiveGroupFileHandle.Dispose();
+                ArchiveGroupFileHandle = new SafeFileHandle();
+                return false;
+            }
+
+            var lastEKeyArrayOffset = pageCount * pageSize;
+            ArchiveGroupPageLastEKeys = new FullEKey[pageCount];
+
+            var ekeysBuffer = MemoryMarshal.AsBytes(ArchiveGroupPageLastEKeys.AsSpan());
+            var readEKeysSize = RandomAccess.Read(ArchiveGroupFileHandle, ekeysBuffer, lastEKeyArrayOffset);
+            if (readEKeysSize != ekeysBuffer.Length)
+            {
+                throw new IOException($"short ekeys read: {readEKeysSize} bytes (expected {ekeysBuffer.Length})");
+            }
+
+            return true;
+        }
+        catch
         {
-            ArchiveGroupFooter = ReadFooter(maxFooterReader);
+            // the caller never gets this instance when this throws, so the file is closed here
+            ArchiveGroupFileHandle.Dispose();
+            throw;
         }
-
-        GetTableParameters(ArchiveGroupFooter, length, out var pageSize, out var pageCount);
-
-        if (ArchiveGroupFooter.m_sizeBytes != 4) throw new Exception($"invalid `size` size for group: {ArchiveGroupFooter.m_sizeBytes} (expected 4)");
-        if (ArchiveGroupFooter.m_offsetBytes != 6) throw new Exception($"invalid `offset` size for group: {ArchiveGroupFooter.m_offsetBytes} (expected 6)");
-
-        var lastEKeyArrayOffset = pageCount * pageSize;
-        ArchiveGroupPageLastEKeys = new FullEKey[pageCount];
-
-        var ekeysBuffer = ArchiveGroupPageLastEKeys.AsSpan().AsBytes();
-        var readEKeysSize = RandomAccess.Read(ArchiveGroupFileHandle, ekeysBuffer, lastEKeyArrayOffset);
-        if (readEKeysSize != ekeysBuffer.Length)
-        {
-            throw new IOException($"short ekeys read: {readEKeysSize} bytes (expected {ekeysBuffer.Length})");
-        }
-
-        return true;
     }
 
     private static FixedFooter ReadFooter(BinaryReader br)
@@ -257,7 +318,7 @@ public class CDNIndexHandler
 
                     // empty value detected (end of the list)
                     // should only happen on the last page
-                    pageEntries = pageEntries.Slice(0, entryIdx);
+                    pageEntries = pageEntries[..entryIdx];
                     Debug.Assert(pageIndex == pageCount - 1);
                     break;
                 }
@@ -318,16 +379,18 @@ public class CDNIndexHandler
         }
     }
 
-    private void DownloadIndexFile(string archive, int i)
+    private async Task DownloadIndexFileAsync(string archive, int i, bool useAsync, CancellationToken cancellationToken)
     {
         try
         {
-            var indexData = Client.CDNClient!.FetchIndexFile(archive);
+            var indexData = useAsync
+                ? await Client.CDNClient!.FetchIndexFileAsync(archive, cancellationToken).ConfigureAwait(false)
+                : Client.CDNClient!.FetchIndexFile(archive);
             if (indexData == null) throw new Exception($"failed to fetch archive index data for {archive} (index {i})");
             using var indexDataStream = new MemoryStream(indexData);
             ParseIndex(indexDataStream, i);
         }
-        catch (Exception exc)
+        catch (Exception exc) when (exc is not OperationCanceledException)
         {
             throw new Exception($"DownloadFile failed: {archive} - {exc}");
         }
@@ -351,14 +414,20 @@ public class CDNIndexHandler
 
     private void OpenOrDownloadIndexFile(string archive, int archiveIndex)
     {
+        // completes synchronously when useAsync is false
+        OpenOrDownloadIndexFileAsync(archive, archiveIndex, false, CancellationToken.None).GetAwaiter().GetResult();
+    }
+
+    private async Task OpenOrDownloadIndexFileAsync(string archive, int archiveIndex, bool useAsync, CancellationToken cancellationToken)
+    {
         try
         {
             var localResult = OpenIndexFile(archive, archiveIndex);
             if (localResult) return;
 
-            DownloadIndexFile(archive, archiveIndex);
+            await DownloadIndexFileAsync(archive, archiveIndex, useAsync, cancellationToken).ConfigureAwait(false);
         }
-        catch (Exception exc)
+        catch (Exception exc) when (exc is not OperationCanceledException)
         {
             throw new Exception($"OpenOrDownloadIndexFile failed: {archive} - {exc}");
         }
@@ -455,6 +524,12 @@ public class CDNIndexHandler
     {
         var archiveKey = Archives[entry.Index];
         return Client.CDNClient!.FetchIndexEntry(archiveKey, entry);
+    }
+
+    public Task<byte[]?> OpenIndexEntryAsync(IndexEntry entry, CancellationToken cancellationToken = default)
+    {
+        var archiveKey = Archives[entry.Index];
+        return Client.CDNClient!.FetchIndexEntryAsync(archiveKey, entry, cancellationToken);
     }
 
     private struct IntermediateIndexEntry

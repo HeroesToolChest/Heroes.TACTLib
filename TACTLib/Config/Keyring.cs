@@ -109,18 +109,26 @@ public class Keyring : Config
         return null;
     }
 
-    private static Dictionary<ulong, byte[]?>? LoadSupportFileFromRemote(string url)
+    // shared, so each load does not open new connections
+    private static readonly HttpClient s_remoteKeyringHttpClient = new HttpClient();
+
+    private static async Task<Dictionary<ulong, byte[]?>?> LoadSupportFileFromRemoteAsync(string url, bool useAsync, CancellationToken cancellationToken)
     {
         try
         {
             Logger.Debug("TACT", $"Loading keyring from remote: {url}");
-            var response = new HttpClient().Send(new HttpRequestMessage(HttpMethod.Get, url));
+            using var request = new HttpRequestMessage(HttpMethod.Get, url);
+            using var response = useAsync
+                ? await s_remoteKeyringHttpClient.SendAsync(request, cancellationToken).ConfigureAwait(false)
+                : s_remoteKeyringHttpClient.Send(request, cancellationToken);
             response.EnsureSuccessStatusCode();
 
-            using var stream = response.Content.ReadAsStream();
+            using var stream = useAsync
+                ? await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false)
+                : response.Content.ReadAsStream(cancellationToken);
             return ParseSupportFile(stream);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
             Logger.Warn("TACT", $"Failed to load keyring from remote: {ex.Message}");
             Logger.Warn("TACT", "Some content may be unavailable");
@@ -176,6 +184,17 @@ public class Keyring : Config
 
     public void LoadSupportKeyrings(ClientHandler client)
     {
+        // completes synchronously when useAsync is false
+        LoadSupportKeyringsAsync(client, false, CancellationToken.None).GetAwaiter().GetResult();
+    }
+
+    public Task LoadSupportKeyringsAsync(ClientHandler client, CancellationToken cancellationToken = default)
+    {
+        return LoadSupportKeyringsAsync(client, true, cancellationToken);
+    }
+
+    internal async Task LoadSupportKeyringsAsync(ClientHandler client, bool useAsync, CancellationToken cancellationToken)
+    {
         Dictionary<ulong, byte[]?>? localKeys = null;
         Dictionary<ulong, byte[]?>? remoteKeys = null;
 
@@ -189,7 +208,7 @@ public class Keyring : Config
 
         if (!string.IsNullOrEmpty(client.CreateArgs.RemoteKeyringUrl))
         {
-            remoteKeys = LoadSupportFileFromRemote(client.CreateArgs.RemoteKeyringUrl);
+            remoteKeys = await LoadSupportFileFromRemoteAsync(client.CreateArgs.RemoteKeyringUrl, useAsync, cancellationToken).ConfigureAwait(false);
         }
 
         AddLocalKeyringKeys(localKeys);

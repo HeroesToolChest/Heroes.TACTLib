@@ -14,17 +14,22 @@ public class NGDPClient : NGDPClientBase
     public override string Get(string query)
     {
         Logger.Info(nameof(NGDPClient), $"Fetching NGDP {query}");
-        using var response = m_httpClient.Send(new HttpRequestMessage(HttpMethod.Get, $"{m_host}/{query}"));
+        using var request = new HttpRequestMessage(HttpMethod.Get, $"{m_host}/{query}");
+        using var response = m_httpClient.Send(request);
         response.EnsureSuccessStatusCode();
-        return response.Content.ReadAsStringAsync().Result; // todo: async over sync
+
+        // read synchronously, without blocking on a task
+        using var reader = new StreamReader(response.Content.ReadAsStream());
+        return reader.ReadToEnd();
     }
 
     public override async Task<string> GetAsync(string query, CancellationToken cancellationToken = default)
     {
         Logger.Info(nameof(NGDPClient), $"Fetching NGDP {query}");
-        using var response = await m_httpClient.SendAsync(new HttpRequestMessage(HttpMethod.Get, $"{m_host}/{query}"), cancellationToken);
+        using var request = new HttpRequestMessage(HttpMethod.Get, $"{m_host}/{query}");
+        using var response = await m_httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
-        return await response.Content.ReadAsStringAsync(cancellationToken);
+        return await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
     }
 
     public override string GetSummaryQuery() => throw new NotSupportedException("Legacy patch endpoint does have a summary");

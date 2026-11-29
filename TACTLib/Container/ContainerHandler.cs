@@ -1,4 +1,5 @@
 using Microsoft.Win32.SafeHandles;
+using System.Buffers;
 using System.Buffers.Binary;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
@@ -31,6 +32,7 @@ public class ContainerHandler : IContainerHandler
     private readonly EKeyEntry[][] IndexEntryBuckets = new EKeyEntry[CASC_INDEX_COUNT][];
 
     private bool m_seenCorruptHeader;
+    private bool m_disposed;
     //private static unsafe ReadOnlySpan<byte> ZEROED_HEADER => new byte[sizeof(DataHeader)];
     public static bool ALLOW_CORRUPT_HEADER = true;
 
@@ -47,10 +49,19 @@ public class ContainerHandler : IContainerHandler
         LoadIndexFiles();
 
         m_dataFiles = new Dictionary<int, SafeFileHandle>();
-        foreach (var (i, path) in GetDataFilePaths())
+        try
         {
-            //Logger.Debug("CASC", $"Opening data file {i} at {path}");
-            m_dataFiles.Add(i, File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.Read, FileOptions.RandomAccess));
+            foreach (var (i, path) in GetDataFilePaths())
+            {
+                //Logger.Debug("CASC", $"Opening data file {i} at {path}");
+                m_dataFiles.Add(i, File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.Read, FileOptions.RandomAccess));
+            }
+        }
+        catch
+        {
+            // the caller never gets this instance, so the files opened so far are closed here
+            Dispose();
+            throw;
         }
     }
 
@@ -167,17 +178,54 @@ public class ContainerHandler : IContainerHandler
             return null;
         }
         var convertedEntry = new IndexEntry(entry);
-        return OpenIndexEntry(convertedEntry);
+        return OpenIndexEntry(convertedEntry, false);
     }
 
     public ArraySegment<byte>? OpenEKey(FullEKey ekey, int eSize)
     {
+        ObjectDisposedException.ThrowIf(m_disposed, this);
         return OpenEKey(ekey.AsTruncated());
+    }
+
+    /// <summary>
+    /// Opens an encoded file, into an array rented from <see cref="ArrayPool{T}.Shared"/> if it is not too large (see <see cref="PooledMemoryStream.ShouldPool"/>).
+    /// When <paramref name="isPooled"/> is <see langword="true"/>, the caller returns the segment's <see cref="ArraySegment{T}.Array"/> to the pool when it is done with the data.
+    /// </summary>
+    internal ArraySegment<byte>? OpenEKeyPooled(FullEKey ekey, out bool isPooled)
+    {
+        ObjectDisposedException.ThrowIf(m_disposed, this);
+
+        isPooled = false;
+        if (!TryFindIndexEntry(ekey.AsTruncated(), out var entry))
+        {
+            return null;
+        }
+
+        var indexEntry = new IndexEntry(entry);
+        isPooled = PooledMemoryStream.ShouldPool((int)indexEntry.EncodedSize);
+        return OpenIndexEntry(indexEntry, isPooled);
     }
 
     public bool CheckResidency(FullEKey ekey)
     {
+        ObjectDisposedException.ThrowIf(m_disposed, this);
         return TryFindIndexEntry(ekey.AsTruncated(), out _);
+    }
+
+    /// <summary>
+    /// Closes the data files. Opening a file afterwards throws an <see cref="ObjectDisposedException"/>.
+    /// </summary>
+    public void Dispose()
+    {
+        if (m_disposed) return;
+        m_disposed = true;
+
+        foreach (var dataFile in m_dataFiles.Values)
+        {
+            dataFile.Dispose();
+        }
+
+        GC.SuppressFinalize(this);
     }
 
     private IEnumerable<(int Index, string Path)> GetDataFilePaths()
@@ -197,16 +245,29 @@ public class ContainerHandler : IContainerHandler
     /// </summary>
     /// <param name="indexEntry">Source index entry</param>
     /// <returns>Encoded stream</returns>
-    private unsafe ArraySegment<byte> OpenIndexEntry(IndexEntry indexEntry)
+    private ArraySegment<byte> OpenIndexEntry(IndexEntry indexEntry, bool pooled)
+    {
+        var size = (int)indexEntry.EncodedSize;
+        var array = pooled ? ArrayPool<byte>.Shared.Rent(size) : GC.AllocateUninitializedArray<byte>(size);
+        try
+        {
+            return ReadIndexEntry(indexEntry, new ArraySegment<byte>(array, 0, size));
+        }
+        catch
+        {
+            if (pooled) ArrayPool<byte>.Shared.Return(array);
+            throw;
+        }
+    }
+
+    private unsafe ArraySegment<byte> ReadIndexEntry(IndexEntry indexEntry, ArraySegment<byte> buffer)
     {
         var dataHandle = m_dataFiles[indexEntry.Index];
 
-        var size = indexEntry.EncodedSize;
-        var buffer = GC.AllocateUninitializedArray<byte>((int)size);
         var bytesRead = RandomAccess.Read(dataHandle, buffer, indexEntry.Offset);
-        if (bytesRead != buffer.Length)
+        if (bytesRead != buffer.Count)
         {
-            throw new EndOfStreamException($"bytesRead != buffer.Length. {bytesRead} != {buffer.Length}");
+            throw new EndOfStreamException($"bytesRead != buffer.Length. {bytesRead} != {buffer.Count}");
         }
 
         var initialMagic = BinaryPrimitives.ReadUInt32LittleEndian(buffer);
@@ -253,8 +314,7 @@ public class ContainerHandler : IContainerHandler
             }
         }
 
-        var segment = new ArraySegment<byte>(buffer);
-        var dataSegment = segment.Slice(sizeof(DataHeader));
+        var dataSegment = buffer.Slice(sizeof(DataHeader));
 
         // todo: eh
         //Span<byte> md5Buffer = stackalloc byte[16];

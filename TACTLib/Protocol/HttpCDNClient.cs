@@ -53,14 +53,10 @@ public class HttpCDNClient : ICDNClient
 
         foreach (var host in m_cdnHosts)
         {
-            var url = $"{host}/{m_cdnPath}/{type}/{key.AsSpan(0, 2)}/{key.AsSpan(2, 2)}/{key}{suffix}";
+            var url = GetUrl(host, type, key, suffix);
             if (m_log) Logger.Info("CDN", $"Fetching file {url}");
 
-            using var requestMessage = new HttpRequestMessage(HttpMethod.Get, url);
-            if (range != null)
-            {
-                requestMessage.Headers.Range = new RangeHeaderValue(range.Value.Start.Value, range.Value.End.Value);
-            }
+            using var requestMessage = CreateRequest(url, range);
 
             try
             {
@@ -70,16 +66,74 @@ public class HttpCDNClient : ICDNClient
                     continue;
                 }
 
-                var result = response.Content.ReadAsByteArrayAsync().Result; // todo: async over sync
-                return result;
+                // read synchronously, without blocking on a task
+                using var contentStream = response.Content.ReadAsStream();
+                return ReadAll(contentStream, response.Content.Headers.ContentLength);
             }
             catch (Exception e)
             {
-                // ignored
+                // ignored, the next host is tried
                 Logger.Debug("CDN", $"Error fetching {url}: {e}");
             }
         }
 
         return null;
+    }
+
+    public virtual async Task<byte[]?> FetchAsync(string type, string key, Range? range = null, string? suffix = null, CancellationToken cancellationToken = default)
+    {
+        key = key.ToLowerInvariant();
+
+        foreach (var host in m_cdnHosts)
+        {
+            var url = GetUrl(host, type, key, suffix);
+            if (m_log) Logger.Info("CDN", $"Fetching file {url}");
+
+            using var requestMessage = CreateRequest(url, range);
+
+            try
+            {
+                using var response = await m_httpClient.SendAsync(requestMessage, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
+                if (!response.IsSuccessStatusCode)
+                {
+                    continue;
+                }
+
+                return await response.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception e) when (!cancellationToken.IsCancellationRequested)
+            {
+                // ignored, the next host is tried (a timeout is also a TaskCanceledException, but not from cancellationToken)
+                Logger.Debug("CDN", $"Error fetching {url}: {e}");
+            }
+        }
+
+        return null;
+    }
+
+    private string GetUrl(string host, string type, string key, string? suffix) => $"{host}/{m_cdnPath}/{type}/{key.AsSpan(0, 2)}/{key.AsSpan(2, 2)}/{key}{suffix}";
+
+    private static HttpRequestMessage CreateRequest(string url, Range? range)
+    {
+        var requestMessage = new HttpRequestMessage(HttpMethod.Get, url);
+        if (range != null)
+        {
+            requestMessage.Headers.Range = new RangeHeaderValue(range.Value.Start.Value, range.Value.End.Value);
+        }
+        return requestMessage;
+    }
+
+    private static byte[] ReadAll(Stream stream, long? contentLength)
+    {
+        if (contentLength is { } length and <= int.MaxValue)
+        {
+            var data = GC.AllocateUninitializedArray<byte>((int)length);
+            stream.ReadExactly(data);
+            return data;
+        }
+
+        using var memoryStream = new MemoryStream();
+        stream.CopyTo(memoryStream);
+        return memoryStream.ToArray();
     }
 }
