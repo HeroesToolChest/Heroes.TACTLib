@@ -32,15 +32,6 @@ namespace TACTLib.Client {
             Keyring.LoadSupportKeyrings(client);
         }
 
-        private ConfigHandler(ClientHandler client, BuildConfig buildConfig) {
-            BuildConfig = buildConfig;
-            
-            CDNConfig = new CDNConfig(null);
-            
-            Keyring = new Keyring(null);
-            Keyring.LoadSupportKeyrings(client);
-        }
-
         private static void LoadFromInstallationInfo<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] T>(ClientHandler client, string name, out T? @out) where T : Config.Config {
             if (client.InstallationInfo.Values.TryGetValue(name, out var key) && !string.IsNullOrWhiteSpace(key)) {
                 using (var stream = client.OpenConfigKey(key)) {
@@ -58,10 +49,6 @@ namespace TACTLib.Client {
 
         public static ConfigHandler ForDynamicContainer(ClientHandler client) {
             return new ConfigHandler(client);
-        }
-
-        public static ConfigHandler ForStaticContainer(ClientHandler client, BuildConfig buildConfig) {
-            return new ConfigHandler(client, buildConfig);
         }
     }
 }

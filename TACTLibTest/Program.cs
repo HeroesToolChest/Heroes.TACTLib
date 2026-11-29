@@ -4,13 +4,10 @@ using TACTLib.Client;
 namespace TACTLibTest {
     internal static class Program {
         public static void Main(string[] args) {
-            //const string path = @"C:\ow\game\Overwatch\";
-            //const string path = @"D:\Games\Call of Duty Black Ops 4";
-
             Logger.RegisterBasic();
 
             ClientHandler onlineClientHandler = new ClientHandler(args[0], new ClientCreateArgs {
-                Product = "pro",
+                Product = "hero",
                 UseContainer = true,
                 LoadSupportKeyring = true
             });

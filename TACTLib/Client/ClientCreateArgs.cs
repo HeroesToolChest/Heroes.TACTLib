@@ -30,14 +30,6 @@ namespace TACTLib.Client {
         /// </summary>
         public string OnlineRootHost { get; set; } = US_RIBBIT;
 
-        /// <summary>
-        /// Handler specific args
-        /// </summary>
-        /// <seealso cref="TACTLib.Client.HandlerArgs.ClientCreateArgs_Tank"/>
-        /// <seealso cref="TACTLib.Client.HandlerArgs.ClientCreateArgs_WorldOfWarcraftV6"/>
-        /// <seealso cref="TACTLib.Client.HandlerArgs.ClientCreateArgs_Fenris"/>
-        public IHandlerArgs? HandlerArgs { get; set; } = null;
-
         public InstallMode VersionSource { get; set; } = InstallMode.Local;
 
         private bool m_useContainerBacking = true;
@@ -90,9 +82,9 @@ namespace TACTLib.Client {
         public string? SpeechLanguage { get; set; } = null;
 
         /// <summary>
-        /// The depot product flavor to load
+        /// The depot product flavor to load. Only Heroes of the Storm ("hero", or "herot" for the PTR) is supported.
         /// </summary>
-        public string? Product { get; set; } = "pro";
+        public string? Product { get; set; } = "hero";
 
         /// <summary>
         /// When true, it will load a support keyring for salsa keys not in the keyring.
@@ -123,6 +115,5 @@ namespace TACTLib.Client {
         public int MaxCDNIndexLoadingParallelism { get; set; } = 4;
         
         public bool LoadRoot { get; set; } = true;
-        public bool LoadVFS { get; set; } = true;
     }
 }

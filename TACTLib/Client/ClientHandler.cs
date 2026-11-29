@@ -1,5 +1,4 @@
 ﻿using System;
-using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Linq;
@@ -9,7 +8,6 @@ using TACTLib.Config;
 using TACTLib.Container;
 using TACTLib.Core;
 using TACTLib.Core.Product;
-using TACTLib.Core.VFS;
 using TACTLib.Exceptions;
 using TACTLib.Helpers;
 using TACTLib.Protocol;
@@ -45,9 +43,6 @@ namespace TACTLib.Client {
         /// <summary>Configuration handler</summary>
         public readonly ConfigHandler ConfigHandler;
 
-        /// <summary>Virtual File System</summary>
-        public readonly VFSFileTree? VFS;
-
         /// <summary>Product specific Root File handler</summary>
         public readonly IProductHandler? ProductHandler;
 
@@ -65,8 +60,6 @@ namespace TACTLib.Client {
         public readonly CDNIndexHandler? CDNIndex;
 
         private bool _seenNonResidentAsset;
-
-        public bool IsStaticContainer;
 
         public ClientHandler(string? basePath, ClientCreateArgs createArgs) {
             CreateArgs = createArgs;
@@ -108,16 +101,9 @@ namespace TACTLib.Client {
                 throw new Exception($"Failed to determine TACT Product at `{BasePath}`");
             }
 
-            var staticBuildConfigPath = Path.Combine(BasePath, "data", ".build.config"); // todo: um
-            IsStaticContainer = File.Exists(staticBuildConfigPath);
-            if (IsStaticContainer) {
-                if (CreateArgs.VersionSource != ClientCreateArgs.InstallMode.Local) throw new Exception("only local version sources are supported for static containers (steam)");
-                CreateArgs.Online = false;
+            ThrowIfProductNotSupported(Product, ProductCode);
 
-                using var buildConfigStream = File.OpenRead(staticBuildConfigPath);
-                var buildConfig = new Config.BuildConfig(buildConfigStream);
-                ConfigHandler = ConfigHandler.ForStaticContainer(this, buildConfig);
-            } else if (CreateArgs.VersionSource == ClientCreateArgs.InstallMode.Local) {
+            if (CreateArgs.VersionSource == ClientCreateArgs.InstallMode.Local) {
                 // ensure to see the .build.info file exists. if it doesn't then we can't continue
                 var installationInfoPath = Path.Combine(BasePath, CreateArgs.InstallInfoFileName) + CreateArgs.ExtraFileEnding;
                 if (!File.Exists(installationInfoPath)) {
@@ -127,11 +113,7 @@ namespace TACTLib.Client {
                 InstallationInfoFile = new InstallationInfoFile(installationInfoPath);
             }
 
-            if (IsStaticContainer) {
-                InstallationInfo = new InstallationInfo(new Dictionary<string, string> {
-                    {"Version", ConfigHandler!.BuildConfig.GetBuildName()}
-                });
-            } else if (CreateArgs.VersionSource == ClientCreateArgs.InstallMode.Local) {
+            if (CreateArgs.VersionSource == ClientCreateArgs.InstallMode.Local) {
                 InstallationInfo = new InstallationInfo(InstallationInfoFile!.Values, ProductCode!);
             } else {
                 NGDPClientBase ngdpClient;
@@ -198,19 +180,12 @@ namespace TACTLib.Client {
 
             if (CreateArgs.UseContainer) {
                 Logger.Info("CASC", "Initializing...");
-                if (IsStaticContainer) {
-                    ContainerHandler = new StaticContainerHandler(this);
-                } else {
-                    using var _ = new PerfCounter("ContainerHandler::ctor`ClientHandler");
-                    ContainerHandler = new ContainerHandler(this);
-                }
+                using var _ = new PerfCounter("ContainerHandler::ctor`ClientHandler");
+                ContainerHandler = new ContainerHandler(this);
             }
 
-            if (ConfigHandler == null) {
-                // static container does early init
-                using (var _ = new PerfCounter("ConfigHandler::ctor`ClientHandler"))
-                    ConfigHandler = ConfigHandler.ForDynamicContainer(this);
-            }
+            using (var _ = new PerfCounter("ConfigHandler::ctor`ClientHandler"))
+                ConfigHandler = ConfigHandler.ForDynamicContainer(this);
 
             if (CreateArgs.Online) {
                 if (CanShareCDNData(CreateArgs.TryShareCDNIndexWithHandler)) {
@@ -226,12 +201,6 @@ namespace TACTLib.Client {
 
             using (var _ = new PerfCounter("EncodingHandler::ctor`ClientHandler"))
                 EncodingHandler = new EncodingHandler(this);
-
-            if (ConfigHandler.BuildConfig.VFSRoot != null && CreateArgs.LoadVFS) {
-                using var _ = new PerfCounter("VFSFileTree::ctor`ClientHandler");
-                using var vfsStream = OpenCKey(ConfigHandler.BuildConfig.VFSRoot!.ContentKey)!;
-                VFS = new VFSFileTree(this, vfsStream);
-            }
 
             if (CreateArgs.LoadRoot)
             {
@@ -363,10 +332,6 @@ namespace TACTLib.Client {
         }
 
         public Stream? OpenConfigKey(string key) {
-            if (ContainerHandler is StaticContainerHandler) {
-                throw new Exception("this method is not supported for static containers");
-            }
-
             if (ContainerHandler is ContainerHandler dynamicContainer) {
                 var path = dynamicContainer.GetConfigFilePath(key);
                 if (File.Exists(path + CreateArgs.ExtraFileEnding)) {
@@ -388,6 +353,17 @@ namespace TACTLib.Client {
         }
 
         public string? GetProduct() => ProductCode;
+
+        /// <summary>
+        /// Throws if <paramref name="product"/> is not Heroes of the Storm, the only product this library loads.
+        /// </summary>
+        /// <exception cref="NotSupportedException"><paramref name="product"/> is not <see cref="TACTProduct.HeroesOfTheStorm"/>.</exception>
+        public static void ThrowIfProductNotSupported(TACTProduct product, string? productCode = null) {
+            if (product == TACTProduct.HeroesOfTheStorm) return;
+
+            var code = string.IsNullOrEmpty(productCode) ? "" : $" (\"{productCode}\")";
+            throw new NotSupportedException($"Product {product}{code} is not supported. Only {TACTProduct.HeroesOfTheStorm} can be loaded.");
+        }
 
         /// <summary>
         /// Tries to load an agent database for the current product

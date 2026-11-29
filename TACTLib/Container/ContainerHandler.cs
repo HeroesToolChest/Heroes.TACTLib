@@ -287,26 +287,11 @@ namespace TACTLib.Container {
         /// </summary>
         /// <param name="product">Target product</param>
         /// <returns>Container directory</returns>
-        /// <exception cref="NotImplementedException">Product is unsupported</exception>
+        /// <exception cref="NotSupportedException">Product is not Heroes of the Storm</exception>
         public static string GetContainerDirectory(TACTProduct product) {
-            if (product == TACTProduct.HeroesOfTheStorm)
-                return "HeroesData";
+            ClientHandler.ThrowIfProductNotSupported(product);
 
-            if (product == TACTProduct.StarCraft2)
-                return "SC2Data";
-
-            if (product == TACTProduct.Hearthstone)
-                return "Hearthstone_Data";
-
-            if (product == TACTProduct.Warcraft3 || product == TACTProduct.WorldOfWarcraft || 
-                product == TACTProduct.Diablo2 || product == TACTProduct.Diablo3 || product == TACTProduct.Diablo4 || 
-                product == TACTProduct.BlackOps4 || product == TACTProduct.ModernWarfare)
-                return "Data";
-
-            if (product == TACTProduct.Overwatch)
-                return Path.Combine("data", "casc");
-
-            throw new NotImplementedException($"Product \"{product}\" is not supported.");
+            return "HeroesData";
         }
 
         [StructLayout(LayoutKind.Sequential, Size = 30)]

@@ -30,7 +30,7 @@ namespace TACTLib.Core.Product.MNDX
         public int FileSize;
     }
 
-    [ProductHandler(TACTProduct.HeroesOfTheStorm), ProductHandler(TACTProduct.StarCraft2)]
+    [ProductHandler(TACTProduct.HeroesOfTheStorm)]
     public class ProductHandler_MNDX : IProductHandler
     {
         private const int CASC_MNDX_SIGNATURE = 0x58444E4D;          // 'MNDX'

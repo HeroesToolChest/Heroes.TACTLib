@@ -38,11 +38,6 @@ namespace TACTLib.Core {
         {
             ArgumentNullException.ThrowIfNull(stream);
             using var reader = new BinaryReader(stream, Encoding.UTF8, leaveOpen);
-            /*using (var outFile = File.OpenWrite("steam_encoding.bin")) {
-                stream.CopyTo(outFile);
-            }
-            stream.Position = 0;
-            File.WriteAllBytes("steam_encoding_encoded.bin", client.ContainerHandler!.OpenEKey(key, eSize)!.Value.ToArray());*/
 
             var header = reader.Read<Header>();
             if (header.Signature != 0x4E45 || header.CKeySize != 16 || header.EKeySize != 16 ||
@@ -203,7 +198,7 @@ namespace TACTLib.Core {
         public int GetEncodedSize(FullEKey ekey) {
             if (!TryGetEKeyESpecEntry(ekey, out var foundEntry))
             {
-                Logger.Warn(nameof(EncodingHandler), $"Unable to get ESize for {ekey.ToHexString()}. This should not happen (and will crash static containers)");
+                Logger.Warn(nameof(EncodingHandler), $"Unable to get ESize for {ekey.ToHexString()}. This should not happen");
                 //Console.Out.WriteLine($"cant get size for {ekey.ToHexString()}. a o");
                 return 0;
             }

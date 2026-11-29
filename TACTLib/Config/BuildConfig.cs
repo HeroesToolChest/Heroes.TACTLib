@@ -10,7 +10,6 @@ namespace TACTLib.Config {
         public FileRecord? Download;
         public FileRecord Encoding;
         public SizeRecord? EncodingSize;
-        public FileRecord? VFSRoot;
         
         public string GetBuildName() => Values["build-name"][0];
         
@@ -21,7 +20,6 @@ namespace TACTLib.Config {
             GetFileRecord("download", out Download);
             GetFileRecord("encoding", out var encoding);
             GetSizeRecord("encoding-size", out EncodingSize);
-            GetFileRecord("vfs-root", out VFSRoot);
 
             if (root == null) throw new NullReferenceException(nameof(root));
             Root = root;

@@ -12,6 +12,8 @@ namespace TACTLib.Core.Product {
         private static readonly Dictionary<TACTProduct, Type> _handlers = new Dictionary<TACTProduct, Type>();
 
         public static IProductHandler? GetHandler(TACTProduct product, ClientHandler client, Stream? root) {
+            ClientHandler.ThrowIfProductNotSupported(product);
+
             var handlerType = GetHandlerType(product);
             if (handlerType == null) return null;
 
