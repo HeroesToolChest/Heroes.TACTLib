@@ -4,12 +4,9 @@ using TACTLib.Config;
 using TACTLib.Container;
 using TACTLib.Core;
 using TACTLib.Core.Product;
-using TACTLib.Exceptions;
 using TACTLib.Helpers;
 using TACTLib.Protocol;
 using TACTLib.Protocol.NGDP;
-
-// ReSharper disable NotAccessedField.Global
 
 namespace TACTLib.Client;
 
@@ -97,23 +94,6 @@ public class ClientHandler : IDisposable
             {
                 throw new FileNotFoundException($"Invalid archive directory. Directory {BasePath} does not exist. Please specify a valid directory.");
             }
-
-            // if someone specified a flavor, try and see what flavor and fix the base path
-            var flavorInfoPath = Path.Combine(BasePath, ".flavor.info");
-            if (File.Exists(flavorInfoPath))
-            {
-                try
-                {
-                    // mixed installation, store the product code to be used below
-                    ProductCode = File.ReadLines(flavorInfoPath).Skip(1).First();
-                    BasePath = Path.GetFullPath(Path.Combine(BasePath, "../")); // base path is a directory up from the flavor
-                    Logger.Info("Core", $".flavor.info detected. Found product \"{ProductCode}\"");
-                }
-                catch (Exception ex)
-                {
-                    Logger.Warn("Core", $"Failed reading .flavor.info file! {ex.Message}");
-                }
-            }
         }
 
         // only Heroes of the Storm is loaded, so it is the product when none is given
@@ -186,23 +166,6 @@ public class ClientHandler : IDisposable
         {
             CDNClient = CreateArgs.CustomCDNClient ?? new HttpCDNClient(null);
             CDNClient.SetClientHandler(this);
-        }
-
-        if (string.IsNullOrEmpty(CreateArgs.TextLanguage) && string.IsNullOrEmpty(CreateArgs.SpeechLanguage))
-        {
-            Logger.Error("Core", "Failed to detect language! Defaulting to enUS");
-            CreateArgs.TextLanguage = "enUS";
-            CreateArgs.SpeechLanguage = "enUS";
-        }
-        else if (string.IsNullOrEmpty(CreateArgs.TextLanguage))
-        {
-            Logger.Error("Core", "Failed to detect text language! Defaulting to enUS");
-            CreateArgs.TextLanguage = "enUS";
-        }
-        else if (string.IsNullOrEmpty(CreateArgs.SpeechLanguage))
-        {
-            Logger.Error("Core", "Failed to detect speech language! Defaulting to enUS");
-            CreateArgs.SpeechLanguage = "enUS";
         }
 
         Logger.Info("CASC", $"{Product} build {InstallationInfo.Values["Version"]}");
@@ -401,7 +364,6 @@ public class ClientHandler : IDisposable
         }
         catch (Exception e)
         {
-            if (e is BLTEKeyException) throw;
             if (!CreateArgs.Online) throw;
             Logger.Warn("CASC", $"Unable to open {fullEKey.ToHexString()} from CASC. Will try to download. Exception: {e}");
         }
@@ -473,7 +435,7 @@ public class ClientHandler : IDisposable
         if (data == null) return null;
 
         // a pooled array goes back to the pool when the caller disposes the stream
-        var decoded = BLTEDecoder.DecodePooled(this, data.Value.AsSpan(), out var decodedSize, out var isPooled);
+        var decoded = BLTEDecoder.DecodePooled(data.Value.AsSpan(), out var decodedSize, out var isPooled);
         return isPooled ? new PooledMemoryStream(decoded, decodedSize) : new MemoryStream(decoded, 0, decodedSize, false);
     }
 

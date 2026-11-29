@@ -71,34 +71,9 @@ public record ClientCreateArgs
     public string ExtraFileEnding { get; set; } = "";
 
     /// <summary>
-    /// Text Language to load in case product db doesn't
-    /// </summary>
-    public string? TextLanguage { get; set; } = null;
-
-    /// <summary>
-    /// Speech language to load in case product db doesn't
-    /// </summary>
-    public string? SpeechLanguage { get; set; } = null;
-
-    /// <summary>
     /// The depot product flavor to load. Only Heroes of the Storm ("hero", or "herot" for the PTR) is supported.
     /// </summary>
     public string? Product { get; set; } = "hero";
-
-    /// <summary>
-    /// When true, it will load a support keyring for salsa keys not in the keyring.
-    /// </summary>
-    public bool LoadSupportKeyring { get; set; } = true;
-
-    /// <summary>
-    /// Support keyring to load, if null it will attempt to load "{TACTProduct}.keyring"
-    /// </summary>
-    public string? SupportKeyring { get; set; } = null;
-
-    /// <summary>
-    /// URL to load the remote keyring from
-    /// </summary>
-    public string? RemoteKeyringUrl { get; set; }
 
     public string? OverrideCDNServer { get; set; }
     public string? OverrideCDNConfig { get; set; }

@@ -11,14 +11,10 @@ public class ConfigHandler
     /// <summary>CDN config</summary>
     public readonly CDNConfig CDNConfig;
 
-    /// <summary>Keyring config</summary>
-    public readonly Keyring Keyring;
-
-    private ConfigHandler(BuildConfig buildConfig, CDNConfig cdnConfig, Keyring keyring)
+    private ConfigHandler(BuildConfig buildConfig, CDNConfig cdnConfig)
     {
         BuildConfig = buildConfig;
         CDNConfig = cdnConfig;
-        Keyring = keyring;
     }
 
     public static ConfigHandler ForDynamicContainer(ClientHandler client)
@@ -36,15 +32,11 @@ public class ConfigHandler
     {
         var buildConfig = await LoadFromInstallationInfoAsync<BuildConfig>(client, "BuildKey", useAsync, cancellationToken).ConfigureAwait(false);
         var cdnConfig = await LoadFromInstallationInfoAsync<CDNConfig>(client, "CDNKey", useAsync, cancellationToken).ConfigureAwait(false);
-        var keyring = await LoadFromInstallationInfoAsync<Keyring>(client, "Keyring", useAsync, cancellationToken).ConfigureAwait(false);
 
         if (buildConfig == null) throw new NullReferenceException(nameof(buildConfig));
         if (cdnConfig == null) throw new NullReferenceException(nameof(cdnConfig));
 
-        keyring ??= new Keyring(null);
-        await keyring.LoadSupportKeyringsAsync(client, useAsync, cancellationToken).ConfigureAwait(false);
-
-        return new ConfigHandler(buildConfig, cdnConfig, keyring);
+        return new ConfigHandler(buildConfig, cdnConfig);
     }
 
     private static async Task<T?> LoadFromInstallationInfoAsync<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] T>(ClientHandler client, string name, bool useAsync, CancellationToken cancellationToken) where T : Config.Config

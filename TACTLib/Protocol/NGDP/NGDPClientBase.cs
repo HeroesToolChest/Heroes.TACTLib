@@ -52,7 +52,6 @@ public abstract class NGDPClientBase
         {"Region", "Branch"},
         {"BuildConfig", "BuildKey"},
         {"CDNConfig", "CDNKey"},
-        {"KeyRing", "Keyring"},
         {"VersionsName", "Version"}
     };
 

@@ -1,6 +1,4 @@
-﻿using System.Buffers.Binary;
-using System.IO.Compression;
-using TACTLib.Client;
+﻿using System.IO.Compression;
 using TACTLib.Exceptions;
 using TACTLib.Helpers;
 
@@ -18,10 +16,6 @@ public struct DataBlock
 public class BLTEStream : Stream
 {
     public const uint Magic = 0x45544C42;
-    private const byte EncryptionSalsa20 = (byte)'S';
-    private const byte EncryptionArc4 = (byte)'A';
-
-    private readonly ClientHandler m_client;
 
     private readonly byte[] m_inputData;
     private readonly MemoryStream m_outputStream;
@@ -53,12 +47,11 @@ public class BLTEStream : Stream
         }
     }
 
-    public BLTEStream(ClientHandler client, byte[]? src, int offset)
+    public BLTEStream(byte[]? src, int offset)
     {
         if (src == null) throw new ArgumentNullException(nameof(src));
 
         m_inputData = src;
-        m_client = client;
 
         // todo: remove reader and ms
         var ms = new MemoryStream(m_inputData);
@@ -169,10 +162,8 @@ public class BLTEStream : Stream
         var bodyData = data.Slice(1);
         switch ((char)data[0])
         {
-            case 'E': // E (encrypted)
-                var decrypted = Decrypt(bodyData, index);
-                HandleDataBlock(decrypted, index);
-                break;
+            case 'E': // E (encrypted); no file of Heroes of the Storm is encrypted
+                throw new BLTEDecoderException(Dump(), "encrypted BLTE blocks are not supported");
             case 'F': // F (frame, recursive)
                 throw new BLTEDecoderException(Dump(), "DecoderFrame not implemented");
             case 'N': // N (not compressed)
@@ -183,59 +174,6 @@ public class BLTEStream : Stream
                 break;
             default:
                 throw new BLTEDecoderException(Dump(), "unknown BLTE block type {0} (0x{1:X2})!", (char)data[0], data[0]);
-        }
-    }
-
-    private ArraySegment<byte> Decrypt(ArraySegment<byte> data, int index)
-    {
-        var dataOffset = 0;
-
-        var keyNameSize = data[dataOffset++];
-        if (keyNameSize != 8)
-            throw new BLTEDecoderException(Dump(), $"keyNameSize != 8. got {keyNameSize}");
-
-        var keyNameData = data.Slice(dataOffset, keyNameSize);
-        var keyName = BinaryPrimitives.ReadUInt64LittleEndian(keyNameData);
-        dataOffset += keyNameSize;
-
-        var key = m_client.ConfigHandler.Keyring.GetKey(keyName);
-        if (key == null)
-            throw new BLTEKeyException(keyName);
-        //Keys.Add(keyName.ToString("X16"));
-
-        var ivPartSize = data[dataOffset++];
-        if (ivPartSize != 4 && ivPartSize != 8)
-            throw new BLTEDecoderException(Dump(), $"ivPartSize should be 4 or 8. got {ivPartSize}");
-        var ivPart = data.Slice(dataOffset, ivPartSize);
-        dataOffset += ivPartSize;
-
-        if (data.Count < ivPartSize + keyNameSize + 3)
-            throw new BLTEDecoderException(Dump(), "data.Length < IVSize + keyNameSize + 3");
-
-        var encType = data[dataOffset++];
-        if (encType != EncryptionSalsa20 && encType != EncryptionArc4) // 'S' or 'A'
-            throw new BLTEDecoderException(Dump(), $"encType != ENCRYPTION_SALSA20 && encType != ENCRYPTION_ARC4. got {(char)encType}");
-
-        // expand to 8 bytes
-        Span<byte> iv = stackalloc byte[Salsa20.IV_SIZE];
-        ivPart.AsSpan().CopyTo(iv);
-
-        // do some magic (knowledge passed down through generations)
-        for (int shift = 0, i = 0; i < sizeof(int); shift += 8, i++) iv[i] ^= (byte)((index >> shift) & 0xFF);
-
-        switch (encType)
-        {
-            case EncryptionSalsa20:
-                {
-                    var bodyData = data.Slice(dataOffset);
-                    var decryptor = new Salsa20(key, iv);
-                    decryptor.TransformBlocks(bodyData, bodyData);
-                    return bodyData;
-                }
-            default:
-                {
-                    throw new BLTEDecoderException(Dump(), $"encType {encType} not implemented");
-                }
         }
     }
 
