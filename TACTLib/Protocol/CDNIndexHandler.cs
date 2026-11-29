@@ -80,6 +80,7 @@ public class CDNIndexHandler : IDisposable
     private async Task LoadAsync(bool useAsync, CancellationToken cancellationToken)
     {
         var client = Client;
+        var progress = StageProgress.Start(client.CreateArgs.Progress, ProgressStage.CDNIndexes, "Loading \"CDN indexes\"...");
 
         // load loose files index so we dont have to hit the cdn just to get 404'd
         await OpenOrDownloadIndexFileAsync(client.ConfigHandler.CDNConfig.Values["file-index"][0], ARCHIVE_ID_LOOSE, useAsync, cancellationToken).ConfigureAwait(false);
@@ -89,6 +90,8 @@ public class CDNIndexHandler : IDisposable
         {
             // if agent already created the group index locally, use it
             // it contains the data from all indices merged into one linear data stream
+            progress?.Complete();
+
             return;
         }
 
@@ -96,8 +99,13 @@ public class CDNIndexHandler : IDisposable
         {
             // we could download a million indices and that's quite expensive...
             // only loose files will be available
+            progress?.Complete();
+
             return;
         }
+
+        // one step per index, and one for building the hash map afterwards
+        var progressTotal = Archives.Count + 1;
 
         IntermediateArchiveIndices = new IntermediateIndexEntry[Archives.Count][][];
         if (useAsync)
@@ -111,6 +119,8 @@ public class CDNIndexHandler : IDisposable
             await Parallel.ForEachAsync(Enumerable.Range(0, Archives.Count), parallelOptions, async (index, token) =>
             {
                 await OpenOrDownloadIndexFileAsync(Archives[index], index, true, token).ConfigureAwait(false);
+
+                progress?.Increment(progressTotal);
             }).ConfigureAwait(false);
         }
         else if (client.CreateArgs.ParallelCDNIndexLoading)
@@ -122,6 +132,8 @@ public class CDNIndexHandler : IDisposable
             }, (archive, _, index) =>
             {
                 OpenOrDownloadIndexFile(archive, (int)index);
+
+                progress?.Increment(progressTotal);
             });
         }
         else
@@ -129,6 +141,8 @@ public class CDNIndexHandler : IDisposable
             for (var index = 0; index < Archives.Count; index++)
             {
                 OpenOrDownloadIndexFile(Archives[index], index);
+
+                progress?.Increment(progressTotal);
             }
         }
 
@@ -156,6 +170,8 @@ public class CDNIndexHandler : IDisposable
             // is really slow in Debug + current FullKey.CompareTo impl
         }
         IntermediateArchiveIndices = null;
+
+        progress?.Complete();
     }
 
     private void ConstructHashMap(int totalIndexEntryCount)

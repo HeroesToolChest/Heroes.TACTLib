@@ -31,8 +31,15 @@ public class EncodingHandler
     {
     }
 
+    public EncodingHandler(Stream? stream, bool leaveOpen = false) : this(stream, leaveOpen, null)
+    {
+    }
+
+    /// <param name="stream">The encoding file.</param>
+    /// <param name="leaveOpen">Whether <paramref name="stream"/> is left open.</param>
+    /// <param name="progress">Where to report the pages read, or <see langword="null"/>. It is not completed here.</param>
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-    public EncodingHandler(Stream? stream, bool leaveOpen = false)
+    internal EncodingHandler(Stream? stream, bool leaveOpen, StageProgress? progress)
     {
         ArgumentNullException.ThrowIfNull(stream);
         using var reader = new BinaryReader(stream, Encoding.UTF8, leaveOpen);
@@ -65,6 +72,9 @@ public class EncodingHandler
         var eKeysFlat = new FullEKey[(long)cKeyEKeyHeaders.Length * pageBytes / (structSize + 16)];
         var eKeyCount = 0;
 
+        // both page tables are read one page after another; the espec page count is in the header
+        var progressTotal = (long)cKeyEKeyPageCount + header.m_eKeyEspecPageCount.ToInt();
+
         for (var pageIdx = 0; pageIdx < cKeyEKeyHeaders.Length; pageIdx++)
         {
             stream.DefinitelyRead(page);
@@ -93,7 +103,10 @@ public class EncodingHandler
             }
 
             CKeyEKeyPages_CKeys[pageIdx] = scratch.AsSpan(0, entryIdx).ToArray();
+
+            progress?.Report(pageIdx + 1, progressTotal);
         }
+
         Array.Resize(ref eKeysFlat, eKeyCount);
         EKeysFlat = eKeysFlat;
 
@@ -116,6 +129,7 @@ public class EncodingHandler
                 break;
             }
             EKeyESpecPages[pageIdx] = entries.ToArray();
+            progress?.Report(cKeyEKeyHeaders.Length + pageIdx + 1, progressTotal);
         }
     }
 

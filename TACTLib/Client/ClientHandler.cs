@@ -241,17 +241,30 @@ public class ClientHandler : IDisposable
     private async Task<IProductHandler?> CreateProductHandlerAsync(bool useAsync, CancellationToken cancellationToken)
     {
         using var _ = new PerfCounter("ProductHandlerFactory::GetHandler`TACTProduct`ClientHandler`Stream");
+
+        // reading (or downloading) the root file; the product handler reports loading the file names from it
+        var progress = StageProgress.Start(CreateArgs.Progress, ProgressStage.Root, "Loading \"root\"...");
+
         var root = await OpenCKeyCoreAsync(ConfigHandler.BuildConfig.Root.ContentKey, useAsync, cancellationToken).ConfigureAwait(false);
+
+        progress?.Complete();
+
         return ProductHandlerFactory.GetHandler(Product, this, root);
     }
 
     private async Task<EncodingHandler> CreateEncodingHandlerAsync(bool useAsync, CancellationToken cancellationToken)
     {
         var buildConfig = ConfigHandler.BuildConfig;
+
+        var progress = StageProgress.Start(CreateArgs.Progress, ProgressStage.Encoding, "Loading \"encoding\"...");
+
         var stream = await OpenEKeyCoreAsync(buildConfig.Encoding.EncodingKey, buildConfig.EncodingSize!.EncodedSize, useAsync, cancellationToken).ConfigureAwait(false);
 
         // the handler closes the stream
-        return new EncodingHandler(stream);
+        var encodingHandler = new EncodingHandler(stream, false, progress);
+
+        progress?.Complete();
+        return encodingHandler;
     }
 
     private bool CanShareCDNData([NotNullWhen(true)] ClientHandler? other)
@@ -377,13 +390,19 @@ public class ClientHandler : IDisposable
         if (ContainerHandler is not ContainerHandler localContainer)
         {
             var fromContainer = ContainerHandler.OpenEKey(fullEKey, eSize);
-            if (fromContainer == null) throw new Exception($"failed to load local file {fullEKey.ToHexString()} (it was marked resident)");
+
+            if (fromContainer == null)
+                throw new Exception($"failed to load local file {fullEKey.ToHexString()} (it was marked resident)");
+
             return TryDecodeToStream(fromContainer);
         }
 
         // the encoded data is only needed until it is decoded, so it is read into a pooled array (unless it is large)
         var encodedData = localContainer.OpenEKeyPooled(fullEKey, out var isPooled);
-        if (encodedData == null) throw new Exception($"failed to load local file {fullEKey.ToHexString()} (it was marked resident)");
+
+        if (encodedData == null)
+            throw new Exception($"failed to load local file {fullEKey.ToHexString()} (it was marked resident)");
+
         try
         {
             return TryDecodeToStream(encodedData);
@@ -396,13 +415,16 @@ public class ClientHandler : IDisposable
 
     private async ValueTask<Stream?> TryOpenEKeyFromRemoteAsync(FullEKey fullEKey, int eSize, bool useAsync, CancellationToken cancellationToken)
     {
-        if (!CreateArgs.Online) return null;
+        if (!CreateArgs.Online) 
+            return null;
 
         var archiveResult = await TryOpenRemoteArchivedFileAsync(fullEKey, useAsync, cancellationToken).ConfigureAwait(false);
-        if (archiveResult != null) return archiveResult;
+        if (archiveResult != null) 
+            return archiveResult;
 
         var looseResult = await TryOpenRemoteLooseFileAsync(fullEKey, useAsync, cancellationToken).ConfigureAwait(false);
-        if (looseResult != null) return looseResult;
+        if (looseResult != null) 
+            return looseResult;
 
         // doesnt exist
         return null;
@@ -410,32 +432,46 @@ public class ClientHandler : IDisposable
 
     private async ValueTask<Stream?> TryOpenRemoteArchivedFileAsync(FullEKey fullEKey, bool useAsync, CancellationToken cancellationToken)
     {
-        if (CDNIndex == null) return null;
-        if (!CDNIndex.TryGetIndexEntry(fullEKey, out var cdnIdx)) return null;
+        if (CDNIndex == null) 
+            return null;
+
+        if (!CDNIndex.TryGetIndexEntry(fullEKey, out var cdnIdx))
+            return null;
+
         var encodedData = useAsync
             ? await CDNIndex.OpenIndexEntryAsync(cdnIdx, cancellationToken).ConfigureAwait(false)
             : CDNIndex.OpenIndexEntry(cdnIdx);
-        if (encodedData == null) throw new Exception($"failed to fetch archived cdn file {fullEKey.ToHexString()}");
+
+        if (encodedData == null) 
+            throw new Exception($"failed to fetch archived cdn file {fullEKey.ToHexString()}");
+
         return TryDecodeToStream(encodedData);
     }
 
     private async ValueTask<Stream?> TryOpenRemoteLooseFileAsync(FullEKey fullKey, bool useAsync, CancellationToken cancellationToken)
     {
-        if (CDNIndex == null) return null;
-        if (!CDNIndex.IsLooseFile(fullKey)) return null;
+        if (CDNIndex == null) 
+            return null;
+        if (!CDNIndex.IsLooseFile(fullKey)) 
+            return null;
+
         var encodedData = useAsync
             ? await CDNClient!.FetchLooseDataAsync(fullKey, cancellationToken).ConfigureAwait(false)
             : CDNClient!.FetchLooseData(fullKey);
+
         if (encodedData == null) throw new Exception($"failed to fetch loose cdn file {fullKey.ToHexString()}");
+
         return TryDecodeToStream(encodedData);
     }
 
     private MemoryStream? TryDecodeToStream(ArraySegment<byte>? data)
     {
-        if (data == null) return null;
+        if (data == null)
+            return null;
 
         // a pooled array goes back to the pool when the caller disposes the stream
         var decoded = BLTEDecoder.DecodePooled(data.Value.AsSpan(), out var decodedSize, out var isPooled);
+
         return isPooled ? new PooledMemoryStream(decoded, decodedSize) : new MemoryStream(decoded, 0, decodedSize, false);
     }
 

@@ -81,6 +81,16 @@ public record ClientCreateArgs
     public string? OverrideVersionName { get; set; }
 
     public ICDNClient? CustomCDNClient { get; set; } = null;
+
+    /// <summary>
+    /// Gets or sets where the progress of loading the storage is reported, one <see cref="ProgressStage"/> after another, or <see langword="null"/> to not report it.
+    /// <para>
+    /// Each stage reports 0% when it starts, then each whole percentage it goes up by, up to 100%. A stage that is not needed is skipped
+    /// (e.g. <see cref="ProgressStage.LocalIndexes"/> for an online storage). Reports are made one at a time, but some are made from thread pool threads,
+    /// so use a <see cref="Progress{T}"/> to get them on the thread that created it (e.g. a UI thread).
+    /// </para>
+    /// </summary>
+    public IProgress<ProgressInfo>? Progress { get; set; } = null;
     public NGDPClientBase? CustomNGDPClient { get; set; } = null;
 
     public bool LoadCDNIndices { get; set; } = true;

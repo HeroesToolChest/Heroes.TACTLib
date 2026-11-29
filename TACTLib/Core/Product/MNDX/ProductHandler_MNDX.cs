@@ -4,6 +4,7 @@ using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using TACTLib.Client;
+using TACTLib.Helpers;
 using static TACTLib.Helpers.Extensions;
 
 // https://raw.githubusercontent.com/WoW-Tools/CascLib/master/CascLib/RootHandlers/MNDXRootHandler.cs
@@ -44,6 +45,10 @@ public partial class ProductHandler_MNDX : IProductHandler
     public ProductHandler_MNDX(ClientHandler client, Stream stream)
     {
         Handler = client;
+
+        // the parts are weighted by about how long they take: the MAR files 10%, the full names 40%, and the lookups 50%
+        var progress = StageProgress.Start(client.CreateArgs.Progress, ProgressStage.ListFile, "Loading \"listfile\"...");
+
         //[0] - package names
         //[1] - file names stripped off package names
         //[2] - complete file names
@@ -84,6 +89,8 @@ public partial class ProductHandler_MNDX : IProductHandler
                 throw new Exception("MAR parsing error!");
         }
 
+        progress?.Report(10, 100);
+
         // the root entries, as one array; the next entry of a file in another package is the one after it
         stream.Position = MndxEntriesOffset;
         var rootEntries = reader.ReadArray<MNDXRootEntry>(MndxEntriesTotal);
@@ -119,9 +126,18 @@ public partial class ProductHandler_MNDX : IProductHandler
         var packageLookup = packagesValue.GetAlternateLookup<ReadOnlySpan<char>>();
 
         // the complete file names, in order
-        var paths = new List<string>(MarFiles[2].NumFiles);
+        var fileCount = MarFiles[2].NumFiles;
+        var paths = new List<string>(fileCount);
         foreach (var result in MarFiles[2].EnumerateFiles())
+        {
             paths.Add(result.FoundPath);
+
+            // only every 16384 files, so reporting costs nothing
+            if ((paths.Count & 0x3FFF) == 0)
+                progress?.Report(10L * fileCount + 40L * paths.Count, 100L * fileCount);
+        }
+
+        progress?.Report(50, 100);
 
         // for each file: its package, its name without the package (MAR1), then its root entry
         var entries = new MNDXEntry[paths.Count];
@@ -165,12 +181,19 @@ public partial class ProductHandler_MNDX : IProductHandler
         }
 
         // each file only reads the shared data, so they are looked up in parallel, with a search buffer per range
+        long resolvedCount = 0;
         try
         {
             Parallel.ForEach(Partitioner.Create(0, paths.Count, 16384), range =>
             {
                 var search = new MNDXSearchResult();
                 for (var i = range.Item1; i < range.Item2; i++) Resolve(i, search);
+
+                if (progress != null)
+                {
+                    var resolved = Interlocked.Add(ref resolvedCount, range.Item2 - range.Item1);
+                    progress.Report(50L * paths.Count + 50L * resolved, 100L * paths.Count);
+                }
             });
         }
         catch (AggregateException e) when (e.InnerExceptions.Count > 0)
@@ -180,7 +203,8 @@ public partial class ProductHandler_MNDX : IProductHandler
             throw;
         }
 
-        Entries = new List<MNDXEntry>(entries);
+        Entries = [.. entries];
+        progress?.Complete();
     }
 
     public Stream? OpenFile(object key)
