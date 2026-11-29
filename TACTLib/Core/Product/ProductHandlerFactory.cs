@@ -2,34 +2,33 @@ using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
 using TACTLib.Client;
 
-namespace TACTLib.Core.Product
+namespace TACTLib.Core.Product;
+
+public static class ProductHandlerFactory
 {
-    public static class ProductHandlerFactory
+    private static readonly Dictionary<TACTProduct, Type> _handlers = new Dictionary<TACTProduct, Type>();
+
+    public static IProductHandler? GetHandler(TACTProduct product, ClientHandler client, Stream? root)
     {
-        private static readonly Dictionary<TACTProduct, Type> _handlers = new Dictionary<TACTProduct, Type>();
+        ClientHandler.ThrowIfProductNotSupported(product);
 
-        public static IProductHandler? GetHandler(TACTProduct product, ClientHandler client, Stream? root)
+        var handlerType = GetHandlerType(product);
+        if (handlerType == null) return null;
+
+        return (IProductHandler)Activator.CreateInstance(handlerType, client, root)!;
+    }
+
+    public static Type? GetHandlerType(TACTProduct product)
+    {
+        if (!_handlers.TryGetValue(product, out var type))
         {
-            ClientHandler.ThrowIfProductNotSupported(product);
-
-            var handlerType = GetHandlerType(product);
-            if (handlerType == null) return null;
-
-            return (IProductHandler)Activator.CreateInstance(handlerType, client, root)!;
+            type = Assembly.GetExecutingAssembly().GetTypes().FirstOrDefault(x => typeof(IProductHandler).IsAssignableFrom(x) && x.GetCustomAttributes<ProductHandlerAttribute>().Any(i => i.Product == product));
         }
+        return type;
+    }
 
-        public static Type? GetHandlerType(TACTProduct product)
-        {
-            if (!_handlers.TryGetValue(product, out var type))
-            {
-                type = Assembly.GetExecutingAssembly().GetTypes().FirstOrDefault(x => typeof(IProductHandler).IsAssignableFrom(x) && x.GetCustomAttributes<ProductHandlerAttribute>().Any(i => i.Product == product));
-            }
-            return type;
-        }
-
-        public static void SetHandler(TACTProduct product, [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] Type type)
-        {
-            _handlers[product] = type;
-        }
+    public static void SetHandler(TACTProduct product, [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] Type type)
+    {
+        _handlers[product] = type;
     }
 }

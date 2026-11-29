@@ -1,35 +1,34 @@
 ﻿using Google.Protobuf;
 using TACTLib.Agent.Protobuf;
 
-namespace TACTLib.Agent
+namespace TACTLib.Agent;
+
+public class AgentDatabase
 {
-    public class AgentDatabase
+    public string? FilePath { get; }
+    public Database Data { get; }
+
+    public AgentDatabase() : this(null) { }
+
+    public AgentDatabase(string? path)
     {
-        public string? FilePath { get; }
-        public Database Data { get; }
-
-        public AgentDatabase() : this(null) { }
-
-        public AgentDatabase(string? path)
+        FilePath = path;
+        if (string.IsNullOrWhiteSpace(FilePath))
         {
-            FilePath = path;
-            if (string.IsNullOrWhiteSpace(FilePath))
-            {
-                FilePath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Battle.net", "Agent", "product.db");
-            }
+            FilePath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Battle.net", "Agent", "product.db");
+        }
 
-            var bytes = File.ReadAllBytes(FilePath);
-            try
+        var bytes = File.ReadAllBytes(FilePath);
+        try
+        {
+            Data = Database.Parser.ParseFrom(bytes);
+        }
+        catch (InvalidProtocolBufferException)
+        {
+            Data = new Database
             {
-                Data = Database.Parser.ParseFrom(bytes);
-            }
-            catch (InvalidProtocolBufferException)
-            {
-                Data = new Database
-                {
-                    ProductInstall = { ProductInstall.Parser.ParseFrom(bytes) }
-                };
-            }
+                ProductInstall = { ProductInstall.Parser.ParseFrom(bytes) }
+            };
         }
     }
 }

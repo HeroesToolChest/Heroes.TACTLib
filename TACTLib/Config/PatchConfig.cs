@@ -1,10 +1,9 @@
-﻿namespace TACTLib.Config
-{
-    public class PatchConfig : Config
-    {
-        public PatchConfig(Stream? stream) : base(stream)
-        {
+﻿namespace TACTLib.Config;
 
-        }
+public class PatchConfig : Config
+{
+    public PatchConfig(Stream? stream) : base(stream)
+    {
+
     }
 }

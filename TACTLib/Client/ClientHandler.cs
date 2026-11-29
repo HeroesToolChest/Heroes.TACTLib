@@ -11,438 +11,437 @@ using TACTLib.Protocol.NGDP;
 
 // ReSharper disable NotAccessedField.Global
 
-namespace TACTLib.Client
+namespace TACTLib.Client;
+
+public class ClientHandler
 {
-    public class ClientHandler
+    /// <summary>
+    /// The <see cref="Product"/> that this container belongs to.
+    /// </summary>
+    public TACTProduct Product => ProductHelpers.TryGetProductFromUID(ProductCode);
+
+    public readonly string? ProductCode = null;
+
+    /// <summary>
+    /// The installation info of the container
+    /// </summary>
+    public readonly InstallationInfo InstallationInfo;
+
+    /// <summary>
+    /// The installation info of the container
+    /// </summary>
+    public readonly InstallationInfoFile? InstallationInfoFile;
+
+    /// <summary>Container handler</summary>
+    public readonly IContainerHandler? ContainerHandler;
+
+    /// <summary>Encoding table handler</summary>
+    public readonly EncodingHandler? EncodingHandler;
+
+    /// <summary>Configuration handler</summary>
+    public readonly ConfigHandler ConfigHandler;
+
+    /// <summary>Product specific Root File handler</summary>
+    public readonly IProductHandler? ProductHandler;
+
+    /// <summary>BNA Agent DB</summary>
+    /// <seealso cref="ClientCreateArgs.ProductDatabaseFilename"/>
+    public readonly ProductInstall? AgentProduct;
+
+    public readonly ICDNClient? CDNClient;
+
+    /// <summary>The base path of the container. E.g where the game executables are.</summary>
+    public readonly string BasePath;
+
+    public readonly ClientCreateArgs CreateArgs;
+
+    public readonly CDNIndexHandler? CDNIndex;
+
+    private bool _seenNonResidentAsset;
+
+    public ClientHandler(string? basePath, ClientCreateArgs createArgs)
     {
-        /// <summary>
-        /// The <see cref="Product"/> that this container belongs to.
-        /// </summary>
-        public TACTProduct Product => ProductHelpers.TryGetProductFromUID(ProductCode);
+        CreateArgs = createArgs;
 
-        public readonly string? ProductCode = null;
-
-        /// <summary>
-        /// The installation info of the container
-        /// </summary>
-        public readonly InstallationInfo InstallationInfo;
-
-        /// <summary>
-        /// The installation info of the container
-        /// </summary>
-        public readonly InstallationInfoFile? InstallationInfoFile;
-
-        /// <summary>Container handler</summary>
-        public readonly IContainerHandler? ContainerHandler;
-
-        /// <summary>Encoding table handler</summary>
-        public readonly EncodingHandler? EncodingHandler;
-
-        /// <summary>Configuration handler</summary>
-        public readonly ConfigHandler ConfigHandler;
-
-        /// <summary>Product specific Root File handler</summary>
-        public readonly IProductHandler? ProductHandler;
-
-        /// <summary>BNA Agent DB</summary>
-        /// <seealso cref="ClientCreateArgs.ProductDatabaseFilename"/>
-        public readonly ProductInstall? AgentProduct;
-
-        public readonly ICDNClient? CDNClient;
-
-        /// <summary>The base path of the container. E.g where the game executables are.</summary>
-        public readonly string BasePath;
-
-        public readonly ClientCreateArgs CreateArgs;
-
-        public readonly CDNIndexHandler? CDNIndex;
-
-        private bool _seenNonResidentAsset;
-
-        public ClientHandler(string? basePath, ClientCreateArgs createArgs)
+        if (basePath == "?autodetect")
         {
-            CreateArgs = createArgs;
+            try
+            {
+                basePath = new AgentDatabase().Data.ProductInstall.FirstOrDefault(x => x.ProductCode == CreateArgs.Product)?.Settings?.InstallPath;
+            }
+            catch
+            {
+                basePath = "";
+            }
+        }
 
-            if (basePath == "?autodetect")
+        BasePath = basePath ?? ""; // should it be empty string? lol
+        ProductCode = CreateArgs.Product;
+
+        if (CreateArgs.UseContainer)
+        {
+            if (!Directory.Exists(BasePath))
+            {
+                throw new FileNotFoundException($"Invalid archive directory. Directory {BasePath} does not exist. Please specify a valid directory.");
+            }
+
+            // if someone specified a flavor, try and see what flavor and fix the base path
+            var flavorInfoPath = Path.Combine(BasePath, ".flavor.info");
+            if (File.Exists(flavorInfoPath))
             {
                 try
                 {
-                    basePath = new AgentDatabase().Data.ProductInstall.FirstOrDefault(x => x.ProductCode == CreateArgs.Product)?.Settings?.InstallPath;
+                    // mixed installation, store the product code to be used below
+                    ProductCode = File.ReadLines(flavorInfoPath).Skip(1).First();
+                    BasePath = Path.GetFullPath(Path.Combine(BasePath, "../")); // base path is a directory up from the flavor
+                    Logger.Info("Core", $".flavor.info detected. Found product \"{ProductCode}\"");
                 }
-                catch
+                catch (Exception ex)
                 {
-                    basePath = "";
+                    Logger.Warn("Core", $"Failed reading .flavor.info file! {ex.Message}");
                 }
             }
 
-            BasePath = basePath ?? ""; // should it be empty string? lol
-            ProductCode = CreateArgs.Product;
+            ProductCode ??= ProductHelpers.TryGetUIDFromProduct(ProductHelpers.TryGetProductFromLocalInstall(BasePath));
+        }
 
-            if (CreateArgs.UseContainer)
+        if (Product == TACTProduct.Unknown)
+        {
+            throw new Exception($"Failed to determine TACT Product at `{BasePath}`");
+        }
+
+        ThrowIfProductNotSupported(Product, ProductCode);
+
+        if (CreateArgs.VersionSource == ClientCreateArgs.InstallMode.Local)
+        {
+            // ensure to see the .build.info file exists. if it doesn't then we can't continue
+            var installationInfoPath = Path.Combine(BasePath, CreateArgs.InstallInfoFileName) + CreateArgs.ExtraFileEnding;
+            if (!File.Exists(installationInfoPath))
             {
-                if (!Directory.Exists(BasePath))
-                {
-                    throw new FileNotFoundException($"Invalid archive directory. Directory {BasePath} does not exist. Please specify a valid directory.");
-                }
-
-                // if someone specified a flavor, try and see what flavor and fix the base path
-                var flavorInfoPath = Path.Combine(BasePath, ".flavor.info");
-                if (File.Exists(flavorInfoPath))
-                {
-                    try
-                    {
-                        // mixed installation, store the product code to be used below
-                        ProductCode = File.ReadLines(flavorInfoPath).Skip(1).First();
-                        BasePath = Path.GetFullPath(Path.Combine(BasePath, "../")); // base path is a directory up from the flavor
-                        Logger.Info("Core", $".flavor.info detected. Found product \"{ProductCode}\"");
-                    }
-                    catch (Exception ex)
-                    {
-                        Logger.Warn("Core", $"Failed reading .flavor.info file! {ex.Message}");
-                    }
-                }
-
-                ProductCode ??= ProductHelpers.TryGetUIDFromProduct(ProductHelpers.TryGetProductFromLocalInstall(BasePath));
+                throw new FileNotFoundException($"Invalid archive directory! {installationInfoPath} was not found. You must provide the path to a valid install.");
             }
 
-            if (Product == TACTProduct.Unknown)
+            InstallationInfoFile = new InstallationInfoFile(installationInfoPath);
+        }
+
+        if (CreateArgs.VersionSource == ClientCreateArgs.InstallMode.Local)
+        {
+            InstallationInfo = new InstallationInfo(InstallationInfoFile!.Values, ProductCode!);
+        }
+        else
+        {
+            NGDPClientBase ngdpClient;
+            if (createArgs.CustomNGDPClient != null)
             {
-                throw new Exception($"Failed to determine TACT Product at `{BasePath}`");
+                ngdpClient = createArgs.CustomNGDPClient;
             }
-
-            ThrowIfProductNotSupported(Product, ProductCode);
-
-            if (CreateArgs.VersionSource == ClientCreateArgs.InstallMode.Local)
+            else if (CreateArgs.OnlineRootHost.StartsWith("https:"))
             {
-                // ensure to see the .build.info file exists. if it doesn't then we can't continue
-                var installationInfoPath = Path.Combine(BasePath, CreateArgs.InstallInfoFileName) + CreateArgs.ExtraFileEnding;
-                if (!File.Exists(installationInfoPath))
-                {
-                    throw new FileNotFoundException($"Invalid archive directory! {installationInfoPath} was not found. You must provide the path to a valid install.");
-                }
-
-                InstallationInfoFile = new InstallationInfoFile(installationInfoPath);
+                ngdpClient = new RibbitHttpClient(CreateArgs.OnlineRootHost);
             }
-
-            if (CreateArgs.VersionSource == ClientCreateArgs.InstallMode.Local)
+            else if (CreateArgs.OnlineRootHost.StartsWith("ribbit:"))
             {
-                InstallationInfo = new InstallationInfo(InstallationInfoFile!.Values, ProductCode!);
+                ngdpClient = new RibbitTcpClient(CreateArgs.OnlineRootHost);
             }
             else
             {
-                NGDPClientBase ngdpClient;
-                if (createArgs.CustomNGDPClient != null)
-                {
-                    ngdpClient = createArgs.CustomNGDPClient;
-                }
-                else if (CreateArgs.OnlineRootHost.StartsWith("https:"))
-                {
-                    ngdpClient = new RibbitHttpClient(CreateArgs.OnlineRootHost);
-                }
-                else if (CreateArgs.OnlineRootHost.StartsWith("ribbit:"))
-                {
-                    ngdpClient = new RibbitTcpClient(CreateArgs.OnlineRootHost);
-                }
-                else
-                {
-                    ngdpClient = new NGDPClient(CreateArgs.OnlineRootHost);
-                }
-
-                var installationInfoData = ngdpClient.CreateInstallationInfo(GetProduct()!, CreateArgs.OnlineRegion);
-                InstallationInfo = new InstallationInfo(installationInfoData);
+                ngdpClient = new NGDPClient(CreateArgs.OnlineRootHost);
             }
 
-            if (CreateArgs.OverrideCDNServer != null)
-            {
-                InstallationInfo.Values["CDNHosts"] = CreateArgs.OverrideCDNServer;
-            }
-            if (CreateArgs.OverrideCDNConfig != null)
-            {
-                InstallationInfo.Values["CDNKey"] = CreateArgs.OverrideCDNConfig;
-            }
-            if (CreateArgs.OverrideBuildConfig != null)
-            {
-                InstallationInfo.Values["BuildKey"] = CreateArgs.OverrideBuildConfig;
-            }
-            if (CreateArgs.OverrideVersionName != null)
-            {
-                InstallationInfo.Values["Version"] = CreateArgs.OverrideVersionName;
-            }
-
-            if (CreateArgs.Online)
-            {
-                CDNClient = createArgs.CustomCDNClient ?? new HttpCDNClient(null);
-                CDNClient.SetClientHandler(this);
-            }
-
-            // try to load the agent database and use the selected language if we don't already have one specified
-            if (CreateArgs.UseContainer)
-            {
-                AgentProduct = TryGetAgentDatabase();
-                if (AgentProduct != null)
-                {
-                    if (string.IsNullOrWhiteSpace(CreateArgs.TextLanguage))
-                    {
-                        CreateArgs.TextLanguage = AgentProduct.Settings.SelectedTextLanguage;
-                    }
-
-                    if (string.IsNullOrWhiteSpace(CreateArgs.SpeechLanguage))
-                    {
-                        CreateArgs.SpeechLanguage = AgentProduct.Settings.SelectedSpeechLanguage;
-                    }
-                }
-            }
-
-            if (string.IsNullOrEmpty(CreateArgs.TextLanguage) && string.IsNullOrEmpty(CreateArgs.SpeechLanguage))
-            {
-                Logger.Error("Core", "Failed to detect language! Defaulting to enUS");
-                CreateArgs.TextLanguage = "enUS";
-                CreateArgs.SpeechLanguage = "enUS";
-            }
-            else if (string.IsNullOrEmpty(CreateArgs.TextLanguage))
-            {
-                Logger.Error("Core", "Failed to detect text language! Defaulting to enUS");
-                CreateArgs.TextLanguage = "enUS";
-            }
-            else if (string.IsNullOrEmpty(CreateArgs.SpeechLanguage))
-            {
-                Logger.Error("Core", "Failed to detect speech language! Defaulting to enUS");
-                CreateArgs.SpeechLanguage = "enUS";
-            }
-
-            Logger.Info("CASC", $"{Product} build {InstallationInfo.Values["Version"]}");
-
-            if (CreateArgs.UseContainer)
-            {
-                Logger.Info("CASC", "Initializing...");
-                ContainerHandler = new ContainerHandler(this);
-            }
-
-            ConfigHandler = ConfigHandler.ForDynamicContainer(this);
-
-            if (CreateArgs.Online)
-            {
-                if (CanShareCDNData(CreateArgs.TryShareCDNIndexWithHandler))
-                {
-                    CDNIndex = CreateArgs.TryShareCDNIndexWithHandler.CDNIndex;
-                }
-                else
-                {
-                    CDNIndex = CDNIndexHandler.Initialize(this);
-                }
-            }
-
-            // for testing local cdn index init but remote data:
-            //ContainerHandler = null;
-
-            EncodingHandler = new EncodingHandler(this);
-
-            if (CreateArgs.LoadRoot)
-            {
-                ProductHandler = CreateProductHandler();
-            }
-
-            Logger.Info("CASC", "Ready");
+            var installationInfoData = ngdpClient.CreateInstallationInfo(GetProduct()!, CreateArgs.OnlineRegion);
+            InstallationInfo = new InstallationInfo(installationInfoData);
         }
 
-        public IProductHandler? CreateProductHandler()
+        if (CreateArgs.OverrideCDNServer != null)
         {
-            return ProductHandlerFactory.GetHandler(Product, this, OpenCKey(ConfigHandler.BuildConfig.Root.ContentKey));
+            InstallationInfo.Values["CDNHosts"] = CreateArgs.OverrideCDNServer;
         }
-
-        private bool CanShareCDNData([NotNullWhen(true)] ClientHandler? other)
+        if (CreateArgs.OverrideCDNConfig != null)
         {
-            if (other?.CDNIndex == null) return false;
-
-            var cdnConfig = ConfigHandler.CDNConfig;
-            var otherCDNConfig = other.ConfigHandler.CDNConfig;
-
-            var archivesMatch = CanShareCDNData(cdnConfig, otherCDNConfig);
-
-            if (!archivesMatch)
-            {
-                Logger.Warn("CDN", "Builds are using different CDN archives. Unable to share data");
-            }
-            return archivesMatch;
+            InstallationInfo.Values["CDNKey"] = CreateArgs.OverrideCDNConfig;
         }
-
-        private static bool CanShareCDNData(CDNConfig cdnConfig, CDNConfig otherCDNConfig)
+        if (CreateArgs.OverrideBuildConfig != null)
         {
-            if (otherCDNConfig.Archives.Count != cdnConfig.Archives.Count) return false;
-
-            for (var i = 0; i < cdnConfig.Archives.Count; i++)
-            {
-                if (otherCDNConfig.Archives[i] != cdnConfig.Archives[i]) return false;
-            }
-
-            return true;
+            InstallationInfo.Values["BuildKey"] = CreateArgs.OverrideBuildConfig;
+        }
+        if (CreateArgs.OverrideVersionName != null)
+        {
+            InstallationInfo.Values["Version"] = CreateArgs.OverrideVersionName;
         }
 
-        public Stream? OpenEKey(FullEKey fullEKey, int eSize)
-        {  // ekey = value of ckey in encoding table
-            var fromContainer = TryOpenEKeyFromContainer(fullEKey, eSize);
+        if (CreateArgs.Online)
+        {
+            CDNClient = createArgs.CustomCDNClient ?? new HttpCDNClient(null);
+            CDNClient.SetClientHandler(this);
+        }
+
+        // try to load the agent database and use the selected language if we don't already have one specified
+        if (CreateArgs.UseContainer)
+        {
+            AgentProduct = TryGetAgentDatabase();
+            if (AgentProduct != null)
+            {
+                if (string.IsNullOrWhiteSpace(CreateArgs.TextLanguage))
+                {
+                    CreateArgs.TextLanguage = AgentProduct.Settings.SelectedTextLanguage;
+                }
+
+                if (string.IsNullOrWhiteSpace(CreateArgs.SpeechLanguage))
+                {
+                    CreateArgs.SpeechLanguage = AgentProduct.Settings.SelectedSpeechLanguage;
+                }
+            }
+        }
+
+        if (string.IsNullOrEmpty(CreateArgs.TextLanguage) && string.IsNullOrEmpty(CreateArgs.SpeechLanguage))
+        {
+            Logger.Error("Core", "Failed to detect language! Defaulting to enUS");
+            CreateArgs.TextLanguage = "enUS";
+            CreateArgs.SpeechLanguage = "enUS";
+        }
+        else if (string.IsNullOrEmpty(CreateArgs.TextLanguage))
+        {
+            Logger.Error("Core", "Failed to detect text language! Defaulting to enUS");
+            CreateArgs.TextLanguage = "enUS";
+        }
+        else if (string.IsNullOrEmpty(CreateArgs.SpeechLanguage))
+        {
+            Logger.Error("Core", "Failed to detect speech language! Defaulting to enUS");
+            CreateArgs.SpeechLanguage = "enUS";
+        }
+
+        Logger.Info("CASC", $"{Product} build {InstallationInfo.Values["Version"]}");
+
+        if (CreateArgs.UseContainer)
+        {
+            Logger.Info("CASC", "Initializing...");
+            ContainerHandler = new ContainerHandler(this);
+        }
+
+        ConfigHandler = ConfigHandler.ForDynamicContainer(this);
+
+        if (CreateArgs.Online)
+        {
+            if (CanShareCDNData(CreateArgs.TryShareCDNIndexWithHandler))
+            {
+                CDNIndex = CreateArgs.TryShareCDNIndexWithHandler.CDNIndex;
+            }
+            else
+            {
+                CDNIndex = CDNIndexHandler.Initialize(this);
+            }
+        }
+
+        // for testing local cdn index init but remote data:
+        //ContainerHandler = null;
+
+        EncodingHandler = new EncodingHandler(this);
+
+        if (CreateArgs.LoadRoot)
+        {
+            ProductHandler = CreateProductHandler();
+        }
+
+        Logger.Info("CASC", "Ready");
+    }
+
+    public IProductHandler? CreateProductHandler()
+    {
+        return ProductHandlerFactory.GetHandler(Product, this, OpenCKey(ConfigHandler.BuildConfig.Root.ContentKey));
+    }
+
+    private bool CanShareCDNData([NotNullWhen(true)] ClientHandler? other)
+    {
+        if (other?.CDNIndex == null) return false;
+
+        var cdnConfig = ConfigHandler.CDNConfig;
+        var otherCDNConfig = other.ConfigHandler.CDNConfig;
+
+        var archivesMatch = CanShareCDNData(cdnConfig, otherCDNConfig);
+
+        if (!archivesMatch)
+        {
+            Logger.Warn("CDN", "Builds are using different CDN archives. Unable to share data");
+        }
+        return archivesMatch;
+    }
+
+    private static bool CanShareCDNData(CDNConfig cdnConfig, CDNConfig otherCDNConfig)
+    {
+        if (otherCDNConfig.Archives.Count != cdnConfig.Archives.Count) return false;
+
+        for (var i = 0; i < cdnConfig.Archives.Count; i++)
+        {
+            if (otherCDNConfig.Archives[i] != cdnConfig.Archives[i]) return false;
+        }
+
+        return true;
+    }
+
+    public Stream? OpenEKey(FullEKey fullEKey, int eSize)
+    {  // ekey = value of ckey in encoding table
+        var fromContainer = TryOpenEKeyFromContainer(fullEKey, eSize);
+        if (fromContainer != null) return fromContainer;
+
+        return TryOpenEKeyFromRemote(fullEKey, eSize);
+    }
+
+    public Stream? OpenCKey(CKey key)
+    {
+        // todo: EncodingHandler can't be null after constructor has finished, but can be during init
+        if (EncodingHandler != null && EncodingHandler.TryGetEncodingEntry(key, out var eKeys) && eKeys.Length > 0)
+        {
+            var fromContainer = TryOpenEKeyListFromContainer(eKeys);
             if (fromContainer != null) return fromContainer;
 
-            return TryOpenEKeyFromRemote(fullEKey, eSize);
-        }
-
-        public Stream? OpenCKey(CKey key)
-        {
-            // todo: EncodingHandler can't be null after constructor has finished, but can be during init
-            if (EncodingHandler != null && EncodingHandler.TryGetEncodingEntry(key, out var eKeys) && eKeys.Length > 0)
+            if (CreateArgs.VersionSource == ClientCreateArgs.InstallMode.Local && !_seenNonResidentAsset && CreateArgs.Online)
             {
-                var fromContainer = TryOpenEKeyListFromContainer(eKeys);
-                if (fromContainer != null) return fromContainer;
-
-                if (CreateArgs.VersionSource == ClientCreateArgs.InstallMode.Local && !_seenNonResidentAsset && CreateArgs.Online)
-                {
-                    Logger.Error("CASC", "Due to an issue with the Battle.net updater (and your install), DataTool has to download some game assets from the CDN. The tool will still work properly.");
-                    _seenNonResidentAsset = true;
-                }
-
-                // oopsie. it aint resident in local apparently. lets just try first from other sources
-                var first = eKeys[0];
-                return TryOpenEKeyFromRemote(first, EncodingHandler.GetEncodedSize(first));
+                Logger.Error("CASC", "Due to an issue with the Battle.net updater (and your install), DataTool has to download some game assets from the CDN. The tool will still work properly.");
+                _seenNonResidentAsset = true;
             }
 
-            return TryOpenRemoteLooseFile(key);
+            // oopsie. it aint resident in local apparently. lets just try first from other sources
+            var first = eKeys[0];
+            return TryOpenEKeyFromRemote(first, EncodingHandler.GetEncodedSize(first));
         }
 
-        private Stream? TryOpenEKeyListFromContainer(ReadOnlySpan<FullEKey> eKeys)
-        {
-            if (ContainerHandler == null) return null;
-            if (EncodingHandler == null) return null; // cant get here but okay
+        return TryOpenRemoteLooseFile(key);
+    }
 
-            foreach (var ekey in eKeys)
+    private Stream? TryOpenEKeyListFromContainer(ReadOnlySpan<FullEKey> eKeys)
+    {
+        if (ContainerHandler == null) return null;
+        if (EncodingHandler == null) return null; // cant get here but okay
+
+        foreach (var ekey in eKeys)
+        {
+            var fromContainer = TryOpenEKeyFromContainer(ekey, EncodingHandler.GetEncodedSize(ekey));
+            if (fromContainer != null) return fromContainer;
+        }
+        return null;
+    }
+
+    private Stream? TryOpenEKeyFromContainer(FullEKey fullEKey, int eSize)
+    {
+        if (ContainerHandler == null) return null;
+        if (!ContainerHandler.CheckResidency(fullEKey)) return null;
+        try
+        {
+            var cascBlte = OpenEKeyFromContainer(fullEKey, eSize);
+            if (cascBlte != null) return cascBlte;
+        }
+        catch (Exception e)
+        {
+            if (e is BLTEKeyException) throw;
+            if (!CreateArgs.Online) throw;
+            Logger.Warn("CASC", $"Unable to open {fullEKey.ToHexString()} from CASC. Will try to download. Exception: {e}");
+        }
+        return null;
+    }
+
+    private Stream? OpenEKeyFromContainer(FullEKey fullEKey, int eSize)
+    {  // ekey = value of ckey in encoding table
+        if (ContainerHandler == null) return null;
+        var fromContainer = ContainerHandler.OpenEKey(fullEKey, eSize);
+        if (fromContainer == null) throw new Exception($"failed to load local file {fullEKey.ToHexString()} (it was marked resident)");
+        return TryDecodeToStream(fromContainer);
+    }
+
+    private Stream? TryOpenEKeyFromRemote(FullEKey fullEKey, int eSize)
+    {
+        if (!CreateArgs.Online) return null;
+
+        var archiveResult = TryOpenRemoteArchivedFile(fullEKey);
+        if (archiveResult != null) return archiveResult;
+
+        var looseResult = TryOpenRemoteLooseFile(fullEKey);
+        if (looseResult != null) return looseResult;
+
+        // doesnt exist
+        return null;
+    }
+
+    private Stream? TryOpenRemoteArchivedFile(FullEKey fullEKey)
+    {
+        if (CDNIndex == null) return null;
+        if (!CDNIndex.TryGetIndexEntry(fullEKey, out var cdnIdx)) return null;
+        var encodedData = CDNIndex.OpenIndexEntry(cdnIdx);
+        if (encodedData == null) throw new Exception($"failed to fetch archived cdn file {fullEKey.ToHexString()}");
+        return TryDecodeToStream(encodedData);
+    }
+
+    private Stream? TryOpenRemoteLooseFile(FullEKey fullKey)
+    {
+        if (CDNIndex == null) return null;
+        if (!CDNIndex.IsLooseFile(fullKey)) return null;
+        var encodedData = CDNClient!.FetchLooseData(fullKey);
+        if (encodedData == null) throw new Exception($"failed to fetch loose cdn file {fullKey.ToHexString()}");
+        return TryDecodeToStream(encodedData);
+    }
+
+    private MemoryStream? TryDecodeToStream(ArraySegment<byte>? data)
+    {
+        if (data == null) return null;
+        return new MemoryStream(BLTEDecoder.Decode(this, data.Value.AsSpan()), false);
+    }
+
+    public Stream? OpenConfigKey(string key)
+    {
+        if (ContainerHandler is ContainerHandler dynamicContainer)
+        {
+            var path = dynamicContainer.GetConfigFilePath(key);
+            if (File.Exists(path + CreateArgs.ExtraFileEnding))
             {
-                var fromContainer = TryOpenEKeyFromContainer(ekey, EncodingHandler.GetEncodedSize(ekey));
-                if (fromContainer != null) return fromContainer;
-            }
-            return null;
-        }
-
-        private Stream? TryOpenEKeyFromContainer(FullEKey fullEKey, int eSize)
-        {
-            if (ContainerHandler == null) return null;
-            if (!ContainerHandler.CheckResidency(fullEKey)) return null;
-            try
-            {
-                var cascBlte = OpenEKeyFromContainer(fullEKey, eSize);
-                if (cascBlte != null) return cascBlte;
-            }
-            catch (Exception e)
-            {
-                if (e is BLTEKeyException) throw;
-                if (!CreateArgs.Online) throw;
-                Logger.Warn("CASC", $"Unable to open {fullEKey.ToHexString()} from CASC. Will try to download. Exception: {e}");
-            }
-            return null;
-        }
-
-        private Stream? OpenEKeyFromContainer(FullEKey fullEKey, int eSize)
-        {  // ekey = value of ckey in encoding table
-            if (ContainerHandler == null) return null;
-            var fromContainer = ContainerHandler.OpenEKey(fullEKey, eSize);
-            if (fromContainer == null) throw new Exception($"failed to load local file {fullEKey.ToHexString()} (it was marked resident)");
-            return TryDecodeToStream(fromContainer);
-        }
-
-        private Stream? TryOpenEKeyFromRemote(FullEKey fullEKey, int eSize)
-        {
-            if (!CreateArgs.Online) return null;
-
-            var archiveResult = TryOpenRemoteArchivedFile(fullEKey);
-            if (archiveResult != null) return archiveResult;
-
-            var looseResult = TryOpenRemoteLooseFile(fullEKey);
-            if (looseResult != null) return looseResult;
-
-            // doesnt exist
-            return null;
-        }
-
-        private Stream? TryOpenRemoteArchivedFile(FullEKey fullEKey)
-        {
-            if (CDNIndex == null) return null;
-            if (!CDNIndex.TryGetIndexEntry(fullEKey, out var cdnIdx)) return null;
-            var encodedData = CDNIndex.OpenIndexEntry(cdnIdx);
-            if (encodedData == null) throw new Exception($"failed to fetch archived cdn file {fullEKey.ToHexString()}");
-            return TryDecodeToStream(encodedData);
-        }
-
-        private Stream? TryOpenRemoteLooseFile(FullEKey fullKey)
-        {
-            if (CDNIndex == null) return null;
-            if (!CDNIndex.IsLooseFile(fullKey)) return null;
-            var encodedData = CDNClient!.FetchLooseData(fullKey);
-            if (encodedData == null) throw new Exception($"failed to fetch loose cdn file {fullKey.ToHexString()}");
-            return TryDecodeToStream(encodedData);
-        }
-
-        private MemoryStream? TryDecodeToStream(ArraySegment<byte>? data)
-        {
-            if (data == null) return null;
-            return new MemoryStream(BLTEDecoder.Decode(this, data.Value.AsSpan()), false);
-        }
-
-        public Stream? OpenConfigKey(string key)
-        {
-            if (ContainerHandler is ContainerHandler dynamicContainer)
-            {
-                var path = dynamicContainer.GetConfigFilePath(key);
-                if (File.Exists(path + CreateArgs.ExtraFileEnding))
-                {
-                    return File.OpenRead(path + CreateArgs.ExtraFileEnding);
-                }
-
-                if (File.Exists(path))
-                {
-                    return File.OpenRead(path);
-                }
-            }
-
-            if (CreateArgs.Online)
-            {
-                var data = CDNClient!.FetchConfig(key);
-                return data == null ? null : new MemoryStream(data);
+                return File.OpenRead(path + CreateArgs.ExtraFileEnding);
             }
 
-            return null;
-        }
-
-        public string? GetProduct() => ProductCode;
-
-        /// <summary>
-        /// Throws if <paramref name="product"/> is not Heroes of the Storm, the only product this library loads.
-        /// </summary>
-        /// <exception cref="NotSupportedException"><paramref name="product"/> is not <see cref="TACTProduct.HeroesOfTheStorm"/>.</exception>
-        public static void ThrowIfProductNotSupported(TACTProduct product, string? productCode = null)
-        {
-            if (product == TACTProduct.HeroesOfTheStorm) return;
-
-            var code = string.IsNullOrEmpty(productCode) ? "" : $" (\"{productCode}\")";
-            throw new NotSupportedException($"Product {product}{code} is not supported. Only {TACTProduct.HeroesOfTheStorm} can be loaded.");
-        }
-
-        /// <summary>
-        /// Tries to load an agent database for the current product
-        /// </summary>
-        public ProductInstall? TryGetAgentDatabase()
-        {
-            try
+            if (File.Exists(path))
             {
-                var dbPath = Path.Combine(BasePath, CreateArgs.ProductDatabaseFilename);
-                if (File.Exists(dbPath))
-                {
-                    return new AgentDatabase(dbPath).Data.ProductInstall.FirstOrDefault(x => x.ProductCode == ProductCode);
-                }
+                return File.OpenRead(path);
             }
-            catch (Exception ex)
-            {
-                Logger.Warn("Core", $"Failed loading Agent DB. {ex.Message}. This can be ignored.");
-            }
-
-            return null;
         }
+
+        if (CreateArgs.Online)
+        {
+            var data = CDNClient!.FetchConfig(key);
+            return data == null ? null : new MemoryStream(data);
+        }
+
+        return null;
+    }
+
+    public string? GetProduct() => ProductCode;
+
+    /// <summary>
+    /// Throws if <paramref name="product"/> is not Heroes of the Storm, the only product this library loads.
+    /// </summary>
+    /// <exception cref="NotSupportedException"><paramref name="product"/> is not <see cref="TACTProduct.HeroesOfTheStorm"/>.</exception>
+    public static void ThrowIfProductNotSupported(TACTProduct product, string? productCode = null)
+    {
+        if (product == TACTProduct.HeroesOfTheStorm) return;
+
+        var code = string.IsNullOrEmpty(productCode) ? "" : $" (\"{productCode}\")";
+        throw new NotSupportedException($"Product {product}{code} is not supported. Only {TACTProduct.HeroesOfTheStorm} can be loaded.");
+    }
+
+    /// <summary>
+    /// Tries to load an agent database for the current product
+    /// </summary>
+    public ProductInstall? TryGetAgentDatabase()
+    {
+        try
+        {
+            var dbPath = Path.Combine(BasePath, CreateArgs.ProductDatabaseFilename);
+            if (File.Exists(dbPath))
+            {
+                return new AgentDatabase(dbPath).Data.ProductInstall.FirstOrDefault(x => x.ProductCode == ProductCode);
+            }
+        }
+        catch (Exception ex)
+        {
+            Logger.Warn("Core", $"Failed loading Agent DB. {ex.Message}. This can be ignored.");
+        }
+
+        return null;
     }
 }

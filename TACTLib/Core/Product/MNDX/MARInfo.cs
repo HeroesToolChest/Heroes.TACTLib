@@ -1,13 +1,12 @@
 ﻿// https://raw.githubusercontent.com/WoW-Tools/CascLib/master/CascLib/RootHandlers/MNDXRootHandler.cs
 
-namespace TACTLib.Core.Product.MNDX
+namespace TACTLib.Core.Product.MNDX;
+
+internal struct MARInfo
 {
-    internal struct MARInfo
-    {
-        public int MarIndex;
-        public int MarDataSize;
-        public int MarDataSizeHi;
-        public int MarDataOffset;
-        public int MarDataOffsetHi;
-    }
+    public int MarIndex;
+    public int MarDataSize;
+    public int MarDataSizeHi;
+    public int MarDataOffset;
+    public int MarDataOffsetHi;
 }

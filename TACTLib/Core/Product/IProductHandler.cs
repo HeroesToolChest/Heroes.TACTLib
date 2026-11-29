@@ -1,6 +1,5 @@
-﻿namespace TACTLib.Core.Product
+﻿namespace TACTLib.Core.Product;
+
+public interface IProductHandler
 {
-    public interface IProductHandler
-    {
-    }
 }

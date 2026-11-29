@@ -1,8 +1,7 @@
-namespace TACTLib.Container
+namespace TACTLib.Container;
+
+public interface IContainerHandler
 {
-    public interface IContainerHandler
-    {
-        ArraySegment<byte>? OpenEKey(FullEKey ekey, int eSize);
-        bool CheckResidency(FullEKey ekey);
-    }
+    ArraySegment<byte>? OpenEKey(FullEKey ekey, int eSize);
+    bool CheckResidency(FullEKey ekey);
 }
