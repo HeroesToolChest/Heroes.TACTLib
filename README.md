@@ -1,8 +1,6 @@
-# Heroes.TACTLib [![Heroes.TACTLib](https://github.com/HeroesToolChest/Heroes.TACTLib/actions/workflows/dotnet.yml/badge.svg)](https://github.com/HeroesToolChest/Heroes.TACTLib/actions/workflows/dotnet.yml)
+# Heroes.TACTLib
 
 A fork of [TACTLib](https://github.com/overtools/TACTLib) that only loads Heroes of the Storm. Passing any other product throws a `NotSupportedException`.
-
-### License: MIT
 
 ----
 
@@ -29,5 +27,3 @@ Basic logging can be enabled by using TACTLib.Logger.RegisterBasic. That method 
 // enables the default basic logger. should be called *before* creating the client
 Logger.RegisterBasic();
 ```
-
-## We can't wait to see the amazing things you will do with it
