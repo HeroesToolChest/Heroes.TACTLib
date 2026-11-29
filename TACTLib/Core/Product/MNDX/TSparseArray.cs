@@ -1,4 +1,5 @@
 ﻿using System.IO;
+using System.Runtime.CompilerServices;
 
 // https://raw.githubusercontent.com/WoW-Tools/CascLib/master/CascLib/RootHandlers/MNDXRootHandler.cs
 
@@ -49,6 +50,7 @@ namespace TACTLib.Core.Product.MNDX
             return ArrayDwords_50[index];
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
         public int GetItemValue(int index)
         {
             TRIPLET pTriplet;

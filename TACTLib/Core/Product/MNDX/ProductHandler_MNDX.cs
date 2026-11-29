@@ -1,9 +1,13 @@
 ﻿using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Runtime.CompilerServices;
+using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
+using System.Threading.Tasks;
 using TACTLib.Client;
 using static TACTLib.Helpers.Extensions;
 
@@ -18,219 +22,165 @@ namespace TACTLib.Core.Product.MNDX
         public Locale Locale { get; set; }
     }
 
+    [StructLayout(LayoutKind.Sequential, Pack = 1)]
+    internal struct MNDXRootEntry
+    {
+        public int Flags;     // High 8 bits: Flags, low 24 bits: package index
+        public CKey MD5;
+        public int FileSize;
+    }
+
     [ProductHandler(TACTProduct.HeroesOfTheStorm), ProductHandler(TACTProduct.StarCraft2)]
     public class ProductHandler_MNDX : IProductHandler
     {
         private const int CASC_MNDX_SIGNATURE = 0x58444E4D;          // 'MNDX'
         private const int CASC_MAX_MAR_FILES = 3;
 
-        //[0] - package names
-        //[1] - file names stripped off package names
-        //[2] - complete file names
-        private MARFileNameDB[] MarFiles = new MARFileNameDB[CASC_MAX_MAR_FILES];
-
-        private Dictionary<int, CASC_ROOT_ENTRY_MNDX> mndxRootEntries = new Dictionary<int, CASC_ROOT_ENTRY_MNDX>();
-        private Dictionary<int, CASC_ROOT_ENTRY_MNDX> mndxRootEntriesValid;
-
-        private Dictionary<int, string> Packages = new Dictionary<int, string>();
-        private Dictionary<string, int> PackagesValue;
-
-        public List<MNDXEntry> Entries = new List<MNDXEntry>();
+        public List<MNDXEntry> Entries;
 
         private ClientHandler Handler { get; }
 
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
         public ProductHandler_MNDX(ClientHandler client, Stream stream)
         {
             Handler = client;
-            using (var reader = new BinaryReader(stream))
+            //[0] - package names
+            //[1] - file names stripped off package names
+            //[2] - complete file names
+            var MarFiles = new MARFileNameDB[CASC_MAX_MAR_FILES];
+
+            using var reader = new BinaryReader(stream);
+            var header = reader.Read<MNDXHeader>();
+
+            if (header.Signature != CASC_MNDX_SIGNATURE || header.FormatVersion > 2 || header.FormatVersion < 1)
+                throw new Exception("invalid root file");
+
+            if (header.HeaderVersion == 2)
             {
-                var header = reader.Read<MNDXHeader>();
+                reader.ReadInt32(); // build number
+                reader.ReadInt32(); // build number
+            }
 
-                if (header.Signature != CASC_MNDX_SIGNATURE || header.FormatVersion > 2 || header.FormatVersion < 1)
-                    throw new Exception("invalid root file");
+            var MarInfoOffset = reader.ReadInt32();                            // Offset of the first MAR entry info
+            var MarInfoCount = reader.ReadInt32();                             // Number of the MAR info entries
+            var MarInfoSize = reader.ReadInt32();                              // Size of the MAR info entry
+            var MndxEntriesOffset = reader.ReadInt32();
+            var MndxEntriesTotal = reader.ReadInt32();                         // Total number of MNDX root entries
+            var MndxEntriesValid = reader.ReadInt32();                         // Number of valid MNDX root entries
+            var MndxEntrySize = reader.ReadInt32();                            // Size of one MNDX root entry
 
-                if (header.HeaderVersion == 2)
+            if (MarInfoCount > CASC_MAX_MAR_FILES || MarInfoSize != Marshal.SizeOf<MARInfo>())
+                throw new Exception("invalid root file (1)");
+            if (MndxEntrySize != Marshal.SizeOf<MNDXRootEntry>())
+                throw new Exception("invalid root file (2)");
+
+            for (var i = 0; i < MarInfoCount; i++)
+            {
+                stream.Position = MarInfoOffset + (MarInfoSize * i);
+                var marInfo = reader.Read<MARInfo>();
+                stream.Position = marInfo.MarDataOffset;
+                MarFiles[i] = new MARFileNameDB(reader);
+                if (stream.Position != marInfo.MarDataOffset + marInfo.MarDataSize)
+                    throw new Exception("MAR parsing error!");
+            }
+
+            // the root entries, as one array; the next entry of a file in another package is the one after it
+            stream.Position = MndxEntriesOffset;
+            var rootEntries = reader.ReadArray<MNDXRootEntry>(MndxEntriesTotal);
+
+            var validIndex = new int[MndxEntriesValid];
+            var validCount = 1;
+            validIndex[0] = 0;
+            for (var i = 0; i < MndxEntriesTotal && validCount < MndxEntriesValid; i++)
+            {
+                if ((rootEntries[i].Flags & 0x80000000) != 0)
+                    validIndex[validCount++] = i + 1;
+            }
+
+            Logger.Info("MNDX", "loading file names...");
+
+            var regex = new Regex("\\w{4}(?=\\.(storm|sc2)(data|assets))", RegexOptions.Compiled);
+            var packages = new Dictionary<int, string>();
+            var packagesLocale = new Dictionary<int, Locale>();
+            foreach (var result in MarFiles[0].EnumerateFiles())
+            {
+                packages.Add(result.FileNameIndex, result.FoundPath);
+                var match = regex.Match(result.FoundPath);
+                if (match.Success)
                 {
-                    var build1 = reader.ReadInt32(); // build number
-                    var build2 = reader.ReadInt32(); // build number
+                    if (!Enum.TryParse(match.Value, true, out Locale locale))
+                        locale = Locale.All;
+                    packagesLocale.Add(result.FileNameIndex, locale);
                 }
+                else
+                    packagesLocale.Add(result.FileNameIndex, Locale.All);
+            }
+            var packagesValue = packages.ToDictionary(x => x.Value, x => x.Key);
+            var packageLookup = packagesValue.GetAlternateLookup<ReadOnlySpan<char>>();
 
-                var MarInfoOffset = reader.ReadInt32();                            // Offset of the first MAR entry info
-                var MarInfoCount = reader.ReadInt32();                             // Number of the MAR info entries
-                var MarInfoSize = reader.ReadInt32();                              // Size of the MAR info entry
-                var MndxEntriesOffset = reader.ReadInt32();
-                var MndxEntriesTotal = reader.ReadInt32();                         // Total number of MNDX root entries
-                var MndxEntriesValid = reader.ReadInt32();                         // Number of valid MNDX root entries
-                var MndxEntrySize = reader.ReadInt32();                            // Size of one MNDX root entry
+            // the complete file names, in order
+            var paths = new List<string>(MarFiles[2].NumFiles);
+            foreach (var result in MarFiles[2].EnumerateFiles())
+                paths.Add(result.FoundPath);
 
-                if (MarInfoCount > CASC_MAX_MAR_FILES || MarInfoSize != Marshal.SizeOf<MARInfo>())
-                    throw new Exception("invalid root file (1)");
+            // for each file: its package, its name without the package (MAR1), then its root entry
+            var entries = new MNDXEntry[paths.Count];
+            var marFile1 = MarFiles[1];
 
-                for (var i = 0; i < MarInfoCount; i++)
+            [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+            void Resolve(int i, MNDXSearchResult search)
+            {
+                var file = paths[i];
+                var package = -1;
+                var index = file.LastIndexOf('/');
+                while (index > -1)
                 {
-                    stream.Position = MarInfoOffset + (MarInfoSize * i);
-
-                    var marInfo = reader.Read<MARInfo>();
-
-                    stream.Position = marInfo.MarDataOffset;
-
-                    MarFiles[i] = new MARFileNameDB(reader);
-
-                    if (stream.Position != marInfo.MarDataOffset + marInfo.MarDataSize)
-                        throw new Exception("MAR parsing error!");
-                }
-
-                stream.Position = MndxEntriesOffset;
-
-                CASC_ROOT_ENTRY_MNDX? prevEntry = null;
-
-                for (var i = 0; i < MndxEntriesTotal; i++)
-                {
-                    CASC_ROOT_ENTRY_MNDX entry = new CASC_ROOT_ENTRY_MNDX();
-
-                    if (prevEntry != null)
-                        prevEntry.Next = entry;
-
-                    prevEntry = entry;
-                    entry.Flags = reader.ReadInt32();
-                    entry.MD5 = reader.Read<CKey>();
-                    entry.FileSize = reader.ReadInt32();
-                    mndxRootEntries.Add(i, entry);
-                }
-
-                mndxRootEntriesValid = new Dictionary<int, CASC_ROOT_ENTRY_MNDX>();
-
-                var ValidEntryCount = 1; // edx
-                var index = 0;
-
-                mndxRootEntriesValid[index++] = mndxRootEntries[0];
-
-                for (var i = 0; i < MndxEntriesTotal; i++)
-                {
-                    if (ValidEntryCount >= MndxEntriesValid)
+                    if (packageLookup.TryGetValue(file.AsSpan(0, index), out var packageId))
+                    {
+                        package = packageId;
                         break;
-
-                    if ((mndxRootEntries[i].Flags & 0x80000000) != 0)
-                    {
-                        mndxRootEntriesValid[index++] = mndxRootEntries[i + 1];
-
-                        ValidEntryCount++;
                     }
+                    index = file.LastIndexOf('/', index - 1);
                 }
 
+                search.SetSearchMask(file.AsSpan(packages[package].Length + 1), toLowerInvariant: true);
+                if (!marFile1.FindFileInDatabase(search))
+                    throw new Exception("File not found!");
 
-                Logger.Info("MNDX", "loading file names...");
-
-                Regex regex = new Regex("\\w{4}(?=\\.(storm|sc2)(data|assets))", RegexOptions.Compiled);
-                var packagesLocale = new Dictionary<int, Locale>();
-                foreach (var result in MarFiles[0].EnumerateFiles())
-                {
-                    Packages.Add(result.FileNameIndex, result.FoundPath);
-
-                    Match match = regex.Match(result.FoundPath);
-
-                    if (match.Success)
-                    {
-                        var localeStr = match.Value;
-
-                        if (!Enum.TryParse(localeStr, true, out Locale locale))
-                            locale = Locale.All;
-
-                        packagesLocale.Add(result.FileNameIndex, locale);
-                    }
-                    else
-                        packagesLocale.Add(result.FileNameIndex, Locale.All);
-                }
-
-                Packages = Packages.OrderByDescending(x => x.Value.Length).ToDictionary(x => x.Key, x => x.Value);
-                PackagesValue = Packages.ToDictionary(x => x.Value, x => x.Key);
-                
-                foreach (var result in MarFiles[2].EnumerateFiles())
-                {
-                    var file = result.FoundPath;
-                    var package = FindMNDXPackage(file);
-                    var entry = new MNDXEntry
-                    {
-                        Path = file,
-                        Locale = packagesLocale[package],
-                        Key = FindMNDXInfo(file, package).MD5
-                    };
-                    Entries.Add(entry);
-                }
-            }
-        }
-
-        private int FindMNDXPackage(string fileName)
-        {
-            var index = fileName.LastIndexOf('/');
-            if (index == -1) return -1;
-            while(index > -1)
-            {
-                if (PackagesValue.TryGetValue(fileName.Substring(0, index), out var packageId))
-                {
-                    return packageId;
-                }
-
-                index = fileName.LastIndexOf('/', index - 1);
-            }
-
-            return -1;
-        }
-
-        private CASC_ROOT_ENTRY_MNDX FindMNDXInfo(string path, int dwPackage)
-        {
-            MNDXSearchResult result = new MNDXSearchResult()
-            {
-                SearchMask = path.Substring(Packages[dwPackage].Length + 1).ToLower()
-            };
-            MARFileNameDB marFile1 = MarFiles[1];
-
-            if (marFile1.FindFileInDatabase(result))
-            {
-                var pRootEntry = mndxRootEntriesValid[result.FileNameIndex];
-
-                while ((pRootEntry.Flags & 0x00FFFFFF) != dwPackage)
+                var rootIndex = validIndex[search.FileNameIndex];
+                while ((rootEntries[rootIndex].Flags & 0x00FFFFFF) != package)
                 {
                     // The highest bit serves as a terminator if set
-                    if ((pRootEntry.Flags & 0x80000000) != 0)
+                    if ((rootEntries[rootIndex].Flags & 0x80000000) != 0)
                         throw new Exception("File not found!");
-
-                    pRootEntry = pRootEntry.Next;
+                    rootIndex++;
                 }
 
-                // Give the root entry pointer to the caller
-                return pRootEntry;
-            }
-
-            throw new Exception("File not found!");
-        }
-
-        private CASC_ROOT_ENTRY_MNDX FindMNDXInfo2(string path, int dwPackage)
-        {
-            MNDXSearchResult result = new MNDXSearchResult()
-            {
-                SearchMask = path
-            };
-            MARFileNameDB marFile2 = MarFiles[2];
-
-            if (marFile2.FindFileInDatabase(result))
-            {
-                var pRootEntry = mndxRootEntries[result.FileNameIndex];
-
-                while ((pRootEntry.Flags & 0x00FFFFFF) != dwPackage)
+                entries[i] = new MNDXEntry
                 {
-                    // The highest bit serves as a terminator if set
-                    //if ((pRootEntry.Flags & 0x80000000) != 0)
-                    //    throw new Exception("File not found!");
-
-                    pRootEntry = pRootEntry.Next;
-                }
-
-                // Give the root entry pointer to the caller
-                return pRootEntry;
+                    Path = file,
+                    Locale = packagesLocale[package],
+                    Key = rootEntries[rootIndex].MD5
+                };
             }
 
-            throw new Exception("File not found!");
+            // each file only reads the shared data, so they are looked up in parallel, with a search buffer per range
+            try
+            {
+                Parallel.ForEach(Partitioner.Create(0, paths.Count, 16384), range =>
+                {
+                    var search = new MNDXSearchResult();
+                    for (var i = range.Item1; i < range.Item2; i++) Resolve(i, search);
+                });
+            }
+            catch (AggregateException e) when (e.InnerExceptions.Count > 0)
+            {
+                // throw the same exception as a sequential lookup would
+                ExceptionDispatchInfo.Capture(e.InnerExceptions[0]).Throw();
+                throw;
+            }
+
+            Entries = new List<MNDXEntry>(entries);
         }
 
         public Stream? OpenFile(object key)

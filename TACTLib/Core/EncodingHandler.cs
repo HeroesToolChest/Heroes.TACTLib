@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
 using TACTLib.Client;
@@ -15,7 +16,8 @@ namespace TACTLib.Core {
     public class EncodingHandler {
         private readonly CKey[] CKeyEKeyHeaderKeys;
         private readonly LinearCKeyEntry[][] CKeyEKeyPages_CKeys;
-        private readonly FullEKey[][][] CKeyEKeyPages_EKeys;
+        // the ekeys of every entry, in one array; LinearCKeyEntry has the offset and count of its own
+        private readonly FullEKey[] EKeysFlat;
 
         private readonly FullEKey[] EKeyESpecHeaderKeys;
         private readonly EKeyESpecEntry[][] EKeyESpecPages;
@@ -31,6 +33,7 @@ namespace TACTLib.Core {
         {
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
         public EncodingHandler(Stream? stream, bool leaveOpen=false)
         {
             ArgumentNullException.ThrowIfNull(stream);
@@ -55,20 +58,20 @@ namespace TACTLib.Core {
             var cKeyEKeyHeaders = reader.ReadArray<PageHeader>((int)cKeyEKeyPageCount);
             CKeyEKeyHeaderKeys = cKeyEKeyHeaders.Select(x => x.FirstKey).ToArray();
             CKeyEKeyPages_CKeys = new LinearCKeyEntry[cKeyEKeyHeaders.Length][];
-            CKeyEKeyPages_EKeys = new FullEKey[cKeyEKeyHeaders.Length][][];
+
+            int structSize;
+            unsafe {
+                structSize = sizeof(CKeyEKeyEntry);
+            }
+            var pageBytes = (int)cKeyEKeyPageSize * 1024;
+            var page = new byte[pageBytes];
+            var scratch = new LinearCKeyEntry[pageBytes / structSize];
+            // upper bound: every entry has >= 1 ekey
+            var eKeysFlat = new FullEKey[(long)cKeyEKeyHeaders.Length * pageBytes / (structSize + 16)];
+            var eKeyCount = 0;
 
             for (var pageIdx = 0; pageIdx < cKeyEKeyHeaders.Length; pageIdx++) {
-                var page = new byte[cKeyEKeyPageSize * 1024];
                 stream.DefinitelyRead(page);
-
-                int structSize;
-                unsafe {
-                    structSize = sizeof(CKeyEKeyEntry);
-                }
-
-                var pageEntryCount = page.Length / structSize; // (approx)
-                CKeyEKeyPages_CKeys[pageIdx] = new LinearCKeyEntry[pageEntryCount];
-                CKeyEKeyPages_EKeys[pageIdx] = new FullEKey[pageEntryCount][];
 
                 var pageSpan = (ReadOnlySpan<byte>)page;
                 var entryIdx = 0;
@@ -78,28 +81,34 @@ namespace TACTLib.Core {
                     if (foundEntry.EKeyCount == 0) break; // end
 
                     var ekeyArray = SpanHelper.ReadArray<FullEKey>(ref pageSpan, foundEntry.EKeyCount);
+                    if (eKeyCount + ekeyArray.Length > eKeysFlat.Length) Array.Resize(ref eKeysFlat, eKeysFlat.Length * 2);
+                    ekeyArray.CopyTo(eKeysFlat.AsSpan(eKeyCount));
 
-                    CKeyEKeyPages_CKeys[pageIdx][entryIdx] = new LinearCKeyEntry {
+                    scratch[entryIdx] = new LinearCKeyEntry {
                         CKey = foundEntry.CKey,
-                        ContentSize = foundEntry.ContentSize
+                        ContentSize = foundEntry.ContentSize,
+                        EKeyOffset = eKeyCount,
+                        EKeyCount = foundEntry.EKeyCount
                     };
-                    CKeyEKeyPages_EKeys[pageIdx][entryIdx] = ekeyArray.ToArray();
+                    eKeyCount += ekeyArray.Length;
                     entryIdx++;
                 }
 
-                CKeyEKeyPages_CKeys[pageIdx] = CKeyEKeyPages_CKeys[pageIdx].AsSpan(0, entryIdx).ToArray();
+                CKeyEKeyPages_CKeys[pageIdx] = scratch.AsSpan(0, entryIdx).ToArray();
             }
+            Array.Resize(ref eKeysFlat, eKeyCount);
+            EKeysFlat = eKeysFlat;
 
             var eKeyESpecPageSize = header.m_eKeyESpecPageSize.ToInt();
             var eKeyEspecPageCount = header.m_eKeyEspecPageCount.ToInt();
             var eKeyESpecHeaders = reader.ReadArray<PageHeader>((int)eKeyEspecPageCount);
             EKeyESpecHeaderKeys = eKeyESpecHeaders.Select(x => x.FirstKey).ToArray();
             EKeyESpecPages = new EKeyESpecEntry[eKeyESpecHeaders.Length][];
+            var esPage = new byte[eKeyESpecPageSize * 1024];
             for (var pageIdx = 0; pageIdx < eKeyESpecHeaders.Length; pageIdx++) {
-                var page = new byte[eKeyESpecPageSize * 1024];
-                stream.DefinitelyRead(page);
+                stream.DefinitelyRead(esPage);
 
-                var entries = MemoryMarshal.Cast<byte, EKeyESpecEntry>(page);
+                var entries = MemoryMarshal.Cast<byte, EKeyESpecEntry>(esPage);
                 for (var entryIdx = 0; entryIdx < entries.Length; entryIdx++)
                 {
                     if (entries[entryIdx].ESpecIndex.ToInt() != uint.MaxValue) continue;
@@ -148,7 +157,8 @@ namespace TACTLib.Core {
                 return false;
             }
 
-            entry = CKeyEKeyPages_EKeys[pageIndex][foundIndex];
+            ref readonly var e = ref CKeyEKeyPages_CKeys[pageIndex][foundIndex];
+            entry = EKeysFlat.AsSpan(e.EKeyOffset, e.EKeyCount);
             return true;
         }
 
@@ -283,6 +293,8 @@ namespace TACTLib.Core {
         private struct LinearCKeyEntry : IComparable<LinearCKeyEntry> {
             public CKey CKey;
             public UInt32BE ContentSize;
+            public int EKeyOffset;
+            public int EKeyCount;
 
             public int CompareTo(LinearCKeyEntry other) {
                 return CKey.CompareTo(other.CKey);

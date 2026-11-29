@@ -1,4 +1,5 @@
-﻿using System.Collections.Generic;
+﻿using System;
+using System.Collections.Generic;
 using System.Text;
 
 // https://raw.githubusercontent.com/WoW-Tools/CascLib/master/CascLib/RootHandlers/MNDXRootHandler.cs
@@ -7,7 +8,9 @@ namespace TACTLib.Core.Product.MNDX
 {
     internal class SearchBuffer
     {
-        private List<byte> SearchResult = new List<byte>();
+        // the path being built; a byte[] and a count so adding a byte and reading the result do not copy it
+        private byte[] SearchResult = new byte[256];
+        private int SearchResultCount;
         private List<PATH_STOP> PathStops = new List<PATH_STOP>();   // Array of path checkpoints
 
         public int ItemIndex { get; set; } = 0;// Current name fragment: Index to various tables
@@ -15,29 +18,21 @@ namespace TACTLib.Core.Product.MNDX
         public int ItemCount { get; set; } = 0;
         public CASCSearchPhase SearchPhase { get; private set; } = CASCSearchPhase.Initializing; // 0 = initializing, 2 = searching, 4 = finished
 
-        public string Result
-        {
-            get { return Encoding.ASCII.GetString(SearchResult.ToArray()); }
-        }
+        public string Result => Encoding.ASCII.GetString(SearchResult, 0, SearchResultCount);
 
-        public int NumBytesFound
-        {
-            get { return SearchResult.Count; }
-        }
+        public int NumBytesFound => SearchResultCount;
 
-        public int NumPathStops
-        {
-            get { return PathStops.Count; }
-        }
+        public int NumPathStops => PathStops.Count;
 
         public void Add(byte value)
         {
-            SearchResult.Add(value);
+            if (SearchResultCount == SearchResult.Length) Array.Resize(ref SearchResult, SearchResult.Length * 2);
+            SearchResult[SearchResultCount++] = value;
         }
 
         public void RemoveRange(int index)
         {
-            SearchResult.RemoveRange(index, SearchResult.Count - index);
+            SearchResultCount = index;
         }
 
         public void AddPathStop(PATH_STOP item)
@@ -62,7 +57,7 @@ namespace TACTLib.Core.Product.MNDX
 
         public void InitSearchBuffers()
         {
-            SearchResult.Clear();
+            SearchResultCount = 0;
             PathStops.Clear();
 
             ItemIndex = 0;

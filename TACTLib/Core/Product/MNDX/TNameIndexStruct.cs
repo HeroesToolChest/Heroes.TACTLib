@@ -1,4 +1,6 @@
-﻿using System.IO;
+﻿using System;
+using System.IO;
+using System.Runtime.CompilerServices;
 
 // https://raw.githubusercontent.com/WoW-Tools/CascLib/master/CascLib/RootHandlers/MNDXRootHandler.cs
 
@@ -20,13 +22,14 @@ namespace TACTLib.Core.Product.MNDX
             FragmentEnds = new TSparseArray(reader);
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
         public bool CheckAndCopyNameFragment(MNDXSearchResult pStruct1C, int dwFragOffs)
         {
             SearchBuffer pStruct40 = pStruct1C.Buffer;
 
             if (FragmentEnds.TotalItemCount == 0)
             {
-                string szSearchMask = pStruct1C.SearchMask;
+                ReadOnlySpan<char> szSearchMask = pStruct1C.SearchMask;
 
                 var startPos = dwFragOffs - pStruct40.CharIndex;
 
@@ -57,7 +60,7 @@ namespace TACTLib.Core.Product.MNDX
             {
                 // Get the offset of the fragment to compare
                 // HOTS: 195A6B7
-                string szSearchMask = pStruct1C.SearchMask;
+                ReadOnlySpan<char> szSearchMask = pStruct1C.SearchMask;
 
                 // Keep copying as long as we don't reach the end of the search mask
                 while (dwFragOffs < pStruct1C.SearchMask.Length)
@@ -85,6 +88,7 @@ namespace TACTLib.Core.Product.MNDX
             return true;
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
         public bool CheckNameFragment(MNDXSearchResult pStruct1C, int dwFragOffs)
         {
             SearchBuffer pStruct40 = pStruct1C.Buffer;
@@ -93,7 +97,7 @@ namespace TACTLib.Core.Product.MNDX
             {
                 // Get the offset of the fragment to compare. For convenience with pStruct40->CharIndex,
                 // subtract the CharIndex from the fragment offset
-                string szSearchMask = pStruct1C.SearchMask;
+                ReadOnlySpan<char> szSearchMask = pStruct1C.SearchMask;
 
                 var startPos = dwFragOffs - pStruct40.CharIndex;
 
@@ -116,7 +120,7 @@ namespace TACTLib.Core.Product.MNDX
             else
             {
                 // Get the offset of the fragment to compare.
-                string szSearchMask = pStruct1C.SearchMask;
+                ReadOnlySpan<char> szSearchMask = pStruct1C.SearchMask;
 
                 // Keep searching as long as the name matches with the fragment
                 while (NameFragments[dwFragOffs] == szSearchMask[pStruct40.CharIndex])
@@ -136,6 +140,7 @@ namespace TACTLib.Core.Product.MNDX
             }
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
         public void CopyNameFragment(MNDXSearchResult pStruct1C, int dwFragOffs)
         {
             SearchBuffer pStruct40 = pStruct1C.Buffer;

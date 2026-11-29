@@ -2,7 +2,7 @@
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
-using System.Text;
+using System.Runtime.CompilerServices;
 
 // https://raw.githubusercontent.com/WoW-Tools/CascLib/master/CascLib/RootHandlers/MNDXRootHandler.cs
 
@@ -183,6 +183,7 @@ namespace TACTLib.Core.Product.MNDX
             var dwBitMask = reader.ReadInt32();
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
         private int sub_1959CB0(int dwItemIndex)
         {
             TRIPLET pTriplet;
@@ -389,6 +390,7 @@ namespace TACTLib.Core.Product.MNDX
             return table_1BA1818[ecx + edx] + edi;
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
         private int sub_1959F50(int arg_0)
         {
             TRIPLET pTriplet;
@@ -577,6 +579,7 @@ namespace TACTLib.Core.Product.MNDX
             return table_1BA1818[esi + edx] + edi;
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
         bool CheckNextPathFragment(MNDXSearchResult pStruct1C)
         {
             SearchBuffer pStruct40 = pStruct1C.Buffer;
@@ -690,6 +693,7 @@ namespace TACTLib.Core.Product.MNDX
             return false;
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
         private bool sub_1957B80(MNDXSearchResult pStruct1C, int dwKey)
         {
             SearchBuffer pStruct40 = pStruct1C.Buffer;
@@ -781,6 +785,7 @@ namespace TACTLib.Core.Product.MNDX
             }
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
         private void sub_1958D70(MNDXSearchResult pStruct1C, int arg_4)
         {
             SearchBuffer pStruct40 = pStruct1C.Buffer;
@@ -851,6 +856,7 @@ namespace TACTLib.Core.Product.MNDX
             }
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
         private bool sub_1959010(MNDXSearchResult pStruct1C, int arg_4)
         {
             SearchBuffer pStruct40 = pStruct1C.Buffer;
@@ -940,6 +946,7 @@ namespace TACTLib.Core.Product.MNDX
             return true;
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
         private bool EnumerateFiles(MNDXSearchResult pStruct1C)
         {
             SearchBuffer pStruct40 = pStruct1C.Buffer;
@@ -1087,10 +1094,10 @@ namespace TACTLib.Core.Product.MNDX
             }
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
         private bool sub_1958B00(MNDXSearchResult pStruct1C)
         {
             SearchBuffer pStruct40 = pStruct1C.Buffer;
-            byte[] pbPathName = Encoding.ASCII.GetBytes(pStruct1C.SearchMask);
             int CollisionIndex;
             int FragmentOffset;
             int SaveCharIndex;
@@ -1098,7 +1105,7 @@ namespace TACTLib.Core.Product.MNDX
             int FragOffs;
             int var_4;
 
-            ItemIndex = pbPathName[pStruct40.CharIndex] ^ (pStruct40.ItemIndex << 0x05) ^ pStruct40.ItemIndex;
+            ItemIndex = (byte)pStruct1C.SearchMask[pStruct40.CharIndex] ^ (pStruct40.ItemIndex << 0x05) ^ pStruct40.ItemIndex;
             ItemIndex = ItemIndex & NameFragIndexMask;
             if (pStruct40.ItemIndex == NameFragTable[ItemIndex].ItemIndex)
             {
@@ -1198,6 +1205,7 @@ namespace TACTLib.Core.Product.MNDX
             return false;
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
         public bool FindFileInDatabase(MNDXSearchResult pStruct1C)
         {
             SearchBuffer pStruct40 = pStruct1C.Buffer;
@@ -1220,7 +1228,7 @@ namespace TACTLib.Core.Product.MNDX
             if (!FileNameIndexes.Contains(pStruct40.ItemIndex))
                 return false;
 
-            pStruct1C.SetFindResult(pStruct1C.SearchMask, FileNameIndexes.GetItemValue(pStruct40.ItemIndex));
+            pStruct1C.SetFindResult(FileNameIndexes.GetItemValue(pStruct40.ItemIndex));
             return true;
         }
 
