@@ -1,10 +1,7 @@
-using System;
 using System.Buffers.Binary;
-using System.IO;
 using System.IO.Compression;
 using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
-using System.Threading.Tasks;
 using TACTLib.Client;
 using TACTLib.Exceptions;
 using TACTLib.Helpers;
@@ -30,7 +27,8 @@ namespace TACTLib.Core
             public UInt24BE m_blockCount;
         }
 
-        public static unsafe byte[] Decode(ClientHandler? client, Span<byte> src) {
+        public static unsafe byte[] Decode(ClientHandler? client, Span<byte> src)
+        {
             if (src.IsEmpty) throw new ArgumentNullException(nameof(src));
 
             var span = src;
@@ -39,7 +37,7 @@ namespace TACTLib.Core
             if (BitConverter.IsLittleEndian) header.m_frameHeaderSize = BinaryPrimitives.ReverseEndianness(header.m_frameHeaderSize);
 
             if (header.m_magic != BLTEStream.Magic) throw new BLTEDecoderException(null, $"frame header mismatch (bad BLTE file) {header.m_magic:X}");
-            
+
             scoped ReadOnlySpan<DataBlock> blocks;
             if (header.m_frameHeaderSize > 0)
             {
@@ -61,7 +59,8 @@ namespace TACTLib.Core
                     }
                 }
                 blocks = blocksRW;
-            } else
+            }
+            else
             {
                 blocks = stackalloc DataBlock[1]
                 {
@@ -96,7 +95,7 @@ namespace TACTLib.Core
                 var blockOutput = SpanHelper.Advance(ref outputSlice, block.m_decodedSize);
                 HandleDataBlock(client, encodedBlockData, blockOutput, i);
             }
-            
+
             if (!outputSlice.IsEmpty)
             {
                 // don't let uninitialized data leak back to caller
@@ -176,7 +175,8 @@ namespace TACTLib.Core
         private static void HandleDataBlock(ClientHandler? client, Span<byte> inputData, Span<byte> outputData, int blockIndex)
         {
             var blockType = (char)SpanHelper.ReadByte(ref inputData);
-            switch (blockType) {
+            switch (blockType)
+            {
                 case 'E': // E (encrypted)
                     var decrypted = Decrypt(client, inputData, blockIndex);
                     HandleDataBlock(client, decrypted, outputData, blockIndex);
@@ -208,7 +208,7 @@ namespace TACTLib.Core
             {
                 throw new Exception("ClientHandler was not passed to BLTEDecoder, decryption key lookup is not possible");
             }
-            
+
             var key = client.ConfigHandler.Keyring.GetKey(keyName);
             if (key == null)
                 throw new BLTEKeyException(keyName);
@@ -234,21 +234,22 @@ namespace TACTLib.Core
             switch (encType)
             {
                 case EncryptionSalsa20:
-                {
-                    var decryptor = new Salsa20(key, iv);
-                    decryptor.TransformBlocks(data, data);
-                    return data;
-                }
+                    {
+                        var decryptor = new Salsa20(key, iv);
+                        decryptor.TransformBlocks(data, data);
+                        return data;
+                    }
                 default:
-                {
-                    throw new BLTEDecoderException(null, $"encType {(char)encType} not implemented");
-                }
+                    {
+                        throw new BLTEDecoderException(null, $"encType {(char)encType} not implemented");
+                    }
             }
         }
 
         private static unsafe void Decompress(ReadOnlySpan<byte> input, Span<byte> output)
         {
-            fixed (byte* pBuffer = input) {
+            fixed (byte* pBuffer = input)
+            {
                 using var unmanagedInputStream = new UnmanagedMemoryStream(pBuffer, input.Length, input.Length, FileAccess.Read);
                 using var zlibStream = new ZLibStream(unmanagedInputStream, CompressionMode.Decompress);
                 zlibStream.DefinitelyRead(output);

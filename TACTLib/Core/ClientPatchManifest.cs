@@ -1,10 +1,13 @@
 ﻿using System.Runtime.InteropServices;
 using TACTLib.Helpers;
 
-namespace TACTLib.Core {
-    public class ClientPatchManifest {
+namespace TACTLib.Core
+{
+    public class ClientPatchManifest
+    {
         [StructLayout(LayoutKind.Sequential, Pack = 1)]
-        public struct Header {
+        public struct Header
+        {
             /// <summary>
             /// Patch signature, "PA"
             /// </summary>
@@ -24,7 +27,8 @@ namespace TACTLib.Core {
             // char encoding_format[ESpecLength];
         }
 
-        public struct BlockHeader {
+        public struct BlockHeader
+        {
             public CKey LastFileCKey;
             public CKey BlockMD5; // maybe shouldn't be CKey
             public UInt32BE BlockOffset;  // uint32-BE
@@ -32,13 +36,15 @@ namespace TACTLib.Core {
 
         // at BlockOffset
         // count unspecified: read until the next file num_patches would be 0 or block would exceed max block size
-        public struct BlockFile {
+        public struct BlockFile
+        {
             public byte NumPatches;
             public CKey TargetCKey;
             public UInt40BE DecodedSize; // uint40-BE
         }
 
-        public struct BlockFilePatch {
+        public struct BlockFilePatch
+        {
             public EKey SourceEKey;
             public UInt40BE DecodedSize; // uint40-BE
             public EKey PatchEKey;  // todo: check size  (patch_ekey[header.patch_key_size])

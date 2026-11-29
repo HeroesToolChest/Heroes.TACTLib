@@ -1,20 +1,18 @@
-using System;
+using Microsoft.Win32.SafeHandles;
 using System.Buffers.Binary;
-using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
-using System.IO;
-using System.Linq;
 using System.Runtime.InteropServices;
-using Microsoft.Win32.SafeHandles;
 using TACTLib.Client;
 using TACTLib.Core;
 using TACTLib.Core.Key;
 using TACTLib.Helpers;
 
-namespace TACTLib.Container {
+namespace TACTLib.Container
+{
     [SuppressMessage("ReSharper", "InconsistentNaming")]
-    public class ContainerHandler : IContainerHandler {
+    public class ContainerHandler : IContainerHandler
+    {
         /// <summary>Number of index files</summary>
         public const int CASC_INDEX_COUNT = 0x10;
 
@@ -22,7 +20,7 @@ namespace TACTLib.Container {
         /// Container directory. Where the data, config, indices etc subdirectories are located.
         /// </summary>
         public readonly string ContainerDirectory;
-        
+
         public const string DataDirectory = "data";
         public const string ConfigDirectory = "config";
         public const string CDNIndicesDirectory = "indices";
@@ -36,36 +34,43 @@ namespace TACTLib.Container {
         //private static unsafe ReadOnlySpan<byte> ZEROED_HEADER => new byte[sizeof(DataHeader)];
         public static bool ALLOW_CORRUPT_HEADER = true;
 
-        public ContainerHandler(ClientHandler client) {
+        public ContainerHandler(ClientHandler client)
+        {
             _client = client;
             if (client.BasePath == null) throw new Exception("no 'BasePath' specified");
             ContainerDirectory = Path.Combine(client.BasePath, GetContainerDirectory(client.Product));
 
-            for (int i = 0; i < CASC_INDEX_COUNT; i++) {
+            for (int i = 0; i < CASC_INDEX_COUNT; i++)
+            {
                 IndexEntryBuckets[i] = Array.Empty<EKeyEntry>();
             }
             LoadIndexFiles();
 
             m_dataFiles = new Dictionary<int, SafeFileHandle>();
-            foreach (var (i, path) in GetDataFilePaths()) {
+            foreach (var (i, path) in GetDataFilePaths())
+            {
                 //Logger.Debug("CASC", $"Opening data file {i} at {path}");
                 m_dataFiles.Add(i, File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.Read, FileOptions.RandomAccess));
             }
         }
 
-        private void LoadIndexFiles() {
-            for (var i = 0; i < CASC_INDEX_COUNT; i++) {
+        private void LoadIndexFiles()
+        {
+            for (var i = 0; i < CASC_INDEX_COUNT; i++)
+            {
                 var files = Directory.EnumerateFiles(Path.Combine(ContainerDirectory, DataDirectory), $"{i:X2}*.idx" + _client.CreateArgs.ExtraFileEnding, new EnumerationOptions { MatchCasing = MatchCasing.CaseInsensitive }).ToList();
                 if (files.Count == 0) continue;
 
                 string? selectedFile = null;
                 var selectedVersion = 0;
-                foreach (var file in files) {
+                foreach (var file in files)
+                {
                     var fileName = Path.GetFileNameWithoutExtension(file);
                     var sub = fileName.AsSpan(2);
                     var version = int.Parse(sub, NumberStyles.HexNumber);
 
-                    if (version > selectedVersion) {
+                    if (version > selectedVersion)
+                    {
                         selectedFile = file;
                         selectedVersion = version;
                     }
@@ -93,7 +98,8 @@ namespace TACTLib.Container {
                 header.ExtraBytes != 0x00 ||
                 header.SpanSizeBytes != 0x04 ||
                 header.SpanOffsBytes != 0x05 ||
-                header.EKeyBytes != EKey.CASC_TRUNCATED_KEY_SIZE) {
+                header.EKeyBytes != EKey.CASC_TRUNCATED_KEY_SIZE)
+            {
                 throw new InvalidDataException("invalid index header");
             }
 
@@ -107,35 +113,43 @@ namespace TACTLib.Container {
             IndexEntryBuckets[header.BucketIndex] = entries;
         }
 
-        private static byte EKeyToIndexNumber(TruncatedKey k) {
+        private static byte EKeyToIndexNumber(TruncatedKey k)
+        {
             // https://wowdev.wiki/CASC#.IDX_Journals
             var i = (byte)(k[0] ^ k[1] ^ k[2] ^ k[3] ^ k[4] ^ k[5] ^ k[6] ^ k[7] ^ k[8]);
             return (byte)((i & 0xf) ^ (i >> 4));
         }
 
-        private bool TryFindIndexEntry(TruncatedKey key, out EKeyEntry entry) {
+        private bool TryFindIndexEntry(TruncatedKey key, out EKeyEntry entry)
+        {
             var bucketNumber = EKeyToIndexNumber(key);
             var indexEntriesInBucket = IndexEntryBuckets[bucketNumber];
 
-            var speculativeEntry = new EKeyEntry {
+            var speculativeEntry = new EKeyEntry
+            {
                 EKey = key
             };
             var entryIndex = Array.BinarySearch(indexEntriesInBucket, speculativeEntry);
-            if (entryIndex < 0 || entryIndex >= indexEntriesInBucket.Length) {
+            if (entryIndex < 0 || entryIndex >= indexEntriesInBucket.Length)
+            {
                 entry = default;
                 return false;
             }
 
             entry = indexEntriesInBucket[entryIndex];
-            if (!CASCKeyComparer.Instance.Equals(entry.EKey, key)) {
+            if (!CASCKeyComparer.Instance.Equals(entry.EKey, key))
+            {
                 throw new Exception("key failed Equals check"); // todo: temp
             }
-            return true; 
+            return true;
         }
 
-        public IEnumerable<KeyValuePair<EKey, IndexEntry>> GetIndexEntries() {
-            foreach (var bucket in IndexEntryBuckets) {
-                foreach (var entry in bucket) {
+        public IEnumerable<KeyValuePair<EKey, IndexEntry>> GetIndexEntries()
+        {
+            foreach (var bucket in IndexEntryBuckets)
+            {
+                foreach (var entry in bucket)
+                {
                     yield return new KeyValuePair<TruncatedKey, IndexEntry>(entry.EKey, new IndexEntry(entry));
                 }
             }
@@ -146,26 +160,33 @@ namespace TACTLib.Container {
         /// </summary>
         /// <param name="key">The Encoding Key</param>
         /// <returns>Loaded file</returns>
-        private ArraySegment<byte>? OpenEKey(TruncatedKey key) {
-            if (!TryFindIndexEntry(key, out var entry)) {
+        private ArraySegment<byte>? OpenEKey(TruncatedKey key)
+        {
+            if (!TryFindIndexEntry(key, out var entry))
+            {
                 return null;
             }
             var convertedEntry = new IndexEntry(entry);
             return OpenIndexEntry(convertedEntry);
         }
 
-        public ArraySegment<byte>? OpenEKey(FullEKey ekey, int eSize) {
+        public ArraySegment<byte>? OpenEKey(FullEKey ekey, int eSize)
+        {
             return OpenEKey(ekey.AsTruncated());
         }
 
-        public bool CheckResidency(FullEKey ekey) {
+        public bool CheckResidency(FullEKey ekey)
+        {
             return TryFindIndexEntry(ekey.AsTruncated(), out _);
         }
 
-        private IEnumerable<(int Index, string Path)> GetDataFilePaths() {
-            foreach (var path in Directory.EnumerateFiles(Path.Combine(ContainerDirectory, DataDirectory), $"data.*{_client.CreateArgs.ExtraFileEnding}")) {
+        private IEnumerable<(int Index, string Path)> GetDataFilePaths()
+        {
+            foreach (var path in Directory.EnumerateFiles(Path.Combine(ContainerDirectory, DataDirectory), $"data.*{_client.CreateArgs.ExtraFileEnding}"))
+            {
                 var number = path[^(3 + (_client.CreateArgs.ExtraFileEnding?.Length ?? 0))..];
-                if(int.TryParse(number, NumberStyles.None, CultureInfo.InvariantCulture, out var index)) {
+                if (int.TryParse(number, NumberStyles.None, CultureInfo.InvariantCulture, out var index))
+                {
                     yield return (index, path);
                 }
             }
@@ -189,24 +210,27 @@ namespace TACTLib.Container {
             }
 
             var initialMagic = BinaryPrimitives.ReadUInt32LittleEndian(buffer);
-            if (initialMagic == BLTEStream.Magic) {
+            if (initialMagic == BLTEStream.Magic)
+            {
                 return buffer;
             }
 
             ref var fileHeader = ref MemoryMarshal.AsRef<DataHeader>(buffer.AsSpan());
-            if (fileHeader.m_size != indexEntry.EncodedSize) {
+            if (fileHeader.m_size != indexEntry.EncodedSize)
+            {
                 // header struct: https://github.com/ladislav-zezula/CascLib/blob/22b558e710d730edaa7b1610349081fce7fb0f7a/src/CascStructs.h#L244
-                
+
                 // header check: https://github.com/ladislav-zezula/CascLib/blob/22b558e710d730edaa7b1610349081fce7fb0f7a/src/CascReadFile.cpp#L177
                 // also validating size matches
                 // BUT
                 // apparently the data can just blte with no DataHeader?
                 // lets collect a fourCC to try debug the crashes here
-                
-                if (!BinaryPrimitives.TryReadUInt32LittleEndian(buffer.AsSpan(sizeof(DataHeader)), out var fourCC)) {
+
+                if (!BinaryPrimitives.TryReadUInt32LittleEndian(buffer.AsSpan(sizeof(DataHeader)), out var fourCC))
+                {
                     fourCC = 0xDEADBEEFu;
                 }
-                
+
                 // todo: i was checking for just zeroed here.. but some headers are invalid data
                 // from aini:
                 // Size Wrong Other Samples[0]:
@@ -216,12 +240,15 @@ namespace TACTLib.Container {
                 //   FourCC: 45544C42
                 //   Expected Size: 30581
                 //   Offset: 0x1FDEA87E
-                
+
                 // && headerSpan.SequenceEqual(ZEROED_HEADER)
                 var headerSpan = buffer.AsSpan(0, sizeof(DataHeader));
-                if (ALLOW_CORRUPT_HEADER && fourCC == BLTEStream.Magic) {
+                if (ALLOW_CORRUPT_HEADER && fourCC == BLTEStream.Magic)
+                {
                     // aight
-                } else {
+                }
+                else
+                {
                     throw new InvalidDataException($"fileHeader.m_size != indexEntry.EncodedSize. {fileHeader.m_size} != {indexEntry.EncodedSize}. fourCC: {fourCC:X8}");
                 }
             }
@@ -240,19 +267,21 @@ namespace TACTLib.Container {
             return dataSegment;
         }
 
-        public unsafe bool OpenIndexEntryForDebug(IndexEntry indexEntry, out DataHeader header, out uint fourCC) {
-            
+        public unsafe bool OpenIndexEntryForDebug(IndexEntry indexEntry, out DataHeader header, out uint fourCC)
+        {
+
             header = default;
             fourCC = 0xDEADBEEFu;
 
             var sizeToRead = sizeof(DataHeader);
             if (indexEntry.EncodedSize < sizeToRead) return false;
 
-            if (indexEntry.EncodedSize >= sizeToRead + 4) {
+            if (indexEntry.EncodedSize >= sizeToRead + 4)
+            {
                 // give me fourCC
                 sizeToRead += 4;
             }
-            
+
             var dataHandle = m_dataFiles[indexEntry.Index];
             var buffer = new byte[sizeToRead];
             var bytesRead = RandomAccess.Read(dataHandle, buffer, indexEntry.Offset);
@@ -262,7 +291,8 @@ namespace TACTLib.Container {
             }
 
             header = MemoryMarshal.Read<DataHeader>(buffer);
-            if (BinaryPrimitives.TryReadUInt32LittleEndian(buffer.AsSpan(sizeof(DataHeader)), out var fourCC2)) {
+            if (BinaryPrimitives.TryReadUInt32LittleEndian(buffer.AsSpan(sizeof(DataHeader)), out var fourCC2))
+            {
                 fourCC = fourCC2;
             }
             return true;
@@ -270,15 +300,18 @@ namespace TACTLib.Container {
 
         public IEnumerable<int> GetDataFileIndices() => m_dataFiles.Keys;
 
-        public string GetDataFilePath(int index) {
+        public string GetDataFilePath(int index)
+        {
             return Path.Combine(ContainerDirectory, DataDirectory, $"data.{index:D3}") + _client.CreateArgs.ExtraFileEnding;
         }
-        
-        public string GetConfigFilePath(string key) {
+
+        public string GetConfigFilePath(string key)
+        {
             return Path.Combine(ContainerDirectory, ConfigDirectory, key.Substring(0, 2), key.Substring(2, 2), key);
         }
-        
-        public string GetCDNIndexFilePath(string key) {
+
+        public string GetCDNIndexFilePath(string key)
+        {
             return Path.Combine(ContainerDirectory, CDNIndicesDirectory, $"{key}.index");
         }
 
@@ -288,7 +321,8 @@ namespace TACTLib.Container {
         /// <param name="product">Target product</param>
         /// <returns>Container directory</returns>
         /// <exception cref="NotSupportedException">Product is not Heroes of the Storm</exception>
-        public static string GetContainerDirectory(TACTProduct product) {
+        public static string GetContainerDirectory(TACTProduct product)
+        {
             ClientHandler.ThrowIfProductNotSupported(product);
 
             return "HeroesData";
@@ -302,7 +336,8 @@ namespace TACTLib.Container {
         }
 
         [StructLayout(LayoutKind.Sequential, Pack = 1)]
-        public unsafe struct IndexHeaderV2 {
+        public unsafe struct IndexHeaderV2
+        {
             public BlockSizeAndHash BlockHeader;
             public ushort IndexVersion;
             public byte BucketIndex;
@@ -316,7 +351,8 @@ namespace TACTLib.Container {
         }
 
         [StructLayout(LayoutKind.Sequential, Pack = 4)]
-        public struct BlockSizeAndHash {
+        public struct BlockSizeAndHash
+        {
             /// <summary>
             /// Block size, in bytes
             /// </summary>
@@ -329,7 +365,8 @@ namespace TACTLib.Container {
         }
 
         [StructLayout(LayoutKind.Sequential, Pack = 1)]
-        public struct EKeyEntry : IComparable<EKeyEntry> {
+        public struct EKeyEntry : IComparable<EKeyEntry>
+        {
             /// <summary>Encoding Key</summary>
             public EKey EKey;                   // The first 9 bytes of the encoded key
 
@@ -339,13 +376,15 @@ namespace TACTLib.Container {
             /// <summary>Size of the encoded file</summary>
             public uint EncodedSize;
 
-            public int CompareTo(EKeyEntry other) {
+            public int CompareTo(EKeyEntry other)
+            {
                 return EKey.CompareTo(other.EKey);
             }
         }
 
         [StructLayout(LayoutKind.Sequential, Pack = 1)]
-        public struct IndexEntry {
+        public struct IndexEntry
+        {
             /// <summary>Data file index</summary>
             public ushort Index;
 
@@ -354,7 +393,8 @@ namespace TACTLib.Container {
 
             public uint EncodedSize;
 
-            public IndexEntry(EKeyEntry entry) {
+            public IndexEntry(EKeyEntry entry)
+            {
                 var indexInt = entry.FileOffsetBE.ToInt();
 
                 const int fileOffsetBitCount = 30; // technically can vary via header but hardcoded same as everything else

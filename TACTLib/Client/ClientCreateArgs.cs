@@ -3,12 +3,15 @@
 using TACTLib.Protocol;
 using TACTLib.Protocol.NGDP;
 
-namespace TACTLib.Client {
+namespace TACTLib.Client
+{
     /// <summary>
     /// Client runtime args
     /// </summary>
-    public record ClientCreateArgs {
-        public enum InstallMode {
+    public record ClientCreateArgs
+    {
+        public enum InstallMode
+        {
             Local,
             Remote
         }
@@ -33,7 +36,8 @@ namespace TACTLib.Client {
         public InstallMode VersionSource { get; set; } = InstallMode.Local;
 
         private bool m_useContainerBacking = true;
-        public bool UseContainer {
+        public bool UseContainer
+        {
             get => m_useContainerBacking || VersionSource == InstallMode.Local;
             set => m_useContainerBacking = value;
         }
@@ -42,7 +46,8 @@ namespace TACTLib.Client {
         /// <summary>
         /// Download erroring files
         /// </summary>
-        public bool Online {
+        public bool Online
+        {
             get => m_onlineBacking || VersionSource == InstallMode.Remote;
             set => m_onlineBacking = value;
         }
@@ -108,12 +113,12 @@ namespace TACTLib.Client {
 
         public ICDNClient? CustomCDNClient { get; set; } = null;
         public NGDPClientBase? CustomNGDPClient { get; set; } = null;
-        
+
         public bool LoadCDNIndices { get; set; } = true;
         public ClientHandler? TryShareCDNIndexWithHandler { get; set; } = null;
         public bool ParallelCDNIndexLoading { get; set; } = false;
         public int MaxCDNIndexLoadingParallelism { get; set; } = 4;
-        
+
         public bool LoadRoot { get; set; } = true;
     }
 }

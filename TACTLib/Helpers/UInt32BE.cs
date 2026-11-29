@@ -1,8 +1,8 @@
-using System;
 using System.Buffers.Binary;
 using System.Runtime.InteropServices;
 
-namespace TACTLib.Helpers {
+namespace TACTLib.Helpers
+{
     [StructLayout(LayoutKind.Sequential)]
     public struct UInt32BE
     {

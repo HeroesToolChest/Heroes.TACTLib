@@ -1,32 +1,32 @@
-﻿using System;
-using System.Buffers;
-using System.Buffers.Binary;
-using System.IO;
+﻿using System.Buffers.Binary;
 using System.IO.Compression;
 using TACTLib.Client;
 using TACTLib.Exceptions;
 using TACTLib.Helpers;
 
-namespace TACTLib.Core {
+namespace TACTLib.Core
+{
     /// <summary>BLTE block</summary>
-    public struct DataBlock {
+    public struct DataBlock
+    {
         public int m_encodedSize;
         public int m_decodedSize;
         public MD5Key m_md5;
     }
 
     /// <summary>BLTE encoded stream</summary>
-    public class BLTEStream : Stream {
+    public class BLTEStream : Stream
+    {
         public const uint Magic = 0x45544C42;
         private const byte EncryptionSalsa20 = (byte)'S';
         private const byte EncryptionArc4 = (byte)'A';
-        
+
         private readonly ClientHandler m_client;
 
         private readonly byte[] m_inputData;
         private readonly MemoryStream m_outputStream;
         private int m_readOffset;
-        
+
         private readonly DataBlock[] m_dataBlocks;
         private int m_blockIndex;
 
@@ -40,9 +40,11 @@ namespace TACTLib.Core {
         public override bool CanWrite => false;
         public override long Length => DecodedSize;
 
-        public override long Position {
+        public override long Position
+        {
             get => m_outputStream.Position;
-            set {
+            set
+            {
                 while (value > m_outputStream!.Length)
                     if (!ProcessNextBlock())
                         break;
@@ -51,7 +53,8 @@ namespace TACTLib.Core {
             }
         }
 
-        public BLTEStream(ClientHandler client, byte[]? src, int offset) {
+        public BLTEStream(ClientHandler client, byte[]? src, int offset)
+        {
             if (src == null) throw new ArgumentNullException(nameof(src));
 
             m_inputData = src;
@@ -61,13 +64,14 @@ namespace TACTLib.Core {
             var ms = new MemoryStream(m_inputData);
             ms.Position = offset;
             var _reader = new BinaryReader(ms);
-            
+
             var size = src.Length;
             if (size < 8)
                 throw new BLTEDecoderException(Dump(), "not enough data: {0}", 8);
 
             var magic = _reader.ReadInt32();
-            if (magic != Magic) {
+            if (magic != Magic)
+            {
                 throw new BLTEDecoderException(Dump(), $"frame header mismatch (bad BLTE file) {magic:X}");
             }
 
@@ -89,7 +93,8 @@ namespace TACTLib.Core {
 
             int numBlocks;
 
-            if (headerSize > 0) {
+            if (headerSize > 0)
+            {
                 if (size < 12)
                     throw new BLTEDecoderException(Dump(), "not enough data: {0}", 12);
 
@@ -108,7 +113,9 @@ namespace TACTLib.Core {
 
                 if (size < frameHeaderSize)
                     throw new BLTEDecoderException(Dump(), "not enough data: {0}", frameHeaderSize);
-            } else {
+            }
+            else
+            {
                 numBlocks = 1;
             }
 
@@ -119,13 +126,14 @@ namespace TACTLib.Core {
             for (var i = 0; i < numBlocks; i++)
             {
                 ref var block = ref m_dataBlocks[i];
-                
+
                 if (headerSize != 0)
                 {
                     block.m_encodedSize = _reader.ReadInt32BE();
                     block.m_decodedSize = _reader.ReadInt32BE();
                     block.m_md5 = _reader.Read<MD5Key>();
-                } else
+                }
+                else
                 {
                     block.m_encodedSize = size - 8;
                     block.m_decodedSize = size - 8 - 1;
@@ -133,7 +141,7 @@ namespace TACTLib.Core {
                 }
             }
 
-            foreach(var dataBlock in m_dataBlocks)
+            foreach (var dataBlock in m_dataBlocks)
             {
                 EncodedSize += dataBlock.m_encodedSize;
                 DecodedSize += dataBlock.m_decodedSize;
@@ -149,7 +157,7 @@ namespace TACTLib.Core {
             //    ProcessNextBlock();
             //}
         }
-        
+
         public byte[] Dump()
         {
             // todo: repair
@@ -159,7 +167,8 @@ namespace TACTLib.Core {
         private void HandleDataBlock(ArraySegment<byte> data, int index)
         {
             var bodyData = data.Slice(1);
-            switch ((char)data[0]) {
+            switch ((char)data[0])
+            {
                 case 'E': // E (encrypted)
                     var decrypted = Decrypt(bodyData, index);
                     HandleDataBlock(decrypted, index);
@@ -173,14 +182,14 @@ namespace TACTLib.Core {
                     Decompress(bodyData, m_outputStream);
                     break;
                 default:
-                    throw new BLTEDecoderException(Dump(), "unknown BLTE block type {0} (0x{1:X2})!", (char) data[0], data[0]);
+                    throw new BLTEDecoderException(Dump(), "unknown BLTE block type {0} (0x{1:X2})!", (char)data[0], data[0]);
             }
         }
 
         private ArraySegment<byte> Decrypt(ArraySegment<byte> data, int index)
         {
             var dataOffset = 0;
-            
+
             var keyNameSize = data[dataOffset++];
             if (keyNameSize != 8)
                 throw new BLTEDecoderException(Dump(), $"keyNameSize != 8. got {keyNameSize}");
@@ -188,7 +197,7 @@ namespace TACTLib.Core {
             var keyNameData = data.Slice(dataOffset, keyNameSize);
             var keyName = BinaryPrimitives.ReadUInt64LittleEndian(keyNameData);
             dataOffset += keyNameSize;
-            
+
             var key = m_client.ConfigHandler.Keyring.GetKey(keyName);
             if (key == null)
                 throw new BLTEKeyException(keyName);
@@ -210,33 +219,33 @@ namespace TACTLib.Core {
             // expand to 8 bytes
             Span<byte> iv = stackalloc byte[Salsa20.IV_SIZE];
             ivPart.AsSpan().CopyTo(iv);
-            
+
             // do some magic (knowledge passed down through generations)
-            for (int shift = 0, i = 0; i < sizeof(int); shift += 8, i++) iv[i] ^= (byte) ((index >> shift) & 0xFF);
+            for (int shift = 0, i = 0; i < sizeof(int); shift += 8, i++) iv[i] ^= (byte)((index >> shift) & 0xFF);
 
             switch (encType)
             {
                 case EncryptionSalsa20:
-                {
-                    var bodyData = data.Slice(dataOffset);
-                    var decryptor = new Salsa20(key, iv);
-                    decryptor.TransformBlocks(bodyData, bodyData);
-                    return bodyData;
-                }
+                    {
+                        var bodyData = data.Slice(dataOffset);
+                        var decryptor = new Salsa20(key, iv);
+                        decryptor.TransformBlocks(bodyData, bodyData);
+                        return bodyData;
+                    }
                 default:
-                {
-                    throw new BLTEDecoderException(Dump(), $"encType {encType} not implemented");
-                }
+                    {
+                        throw new BLTEDecoderException(Dump(), $"encType {encType} not implemented");
+                    }
             }
         }
-        
+
         private static void Decompress(ArraySegment<byte> data, Stream outputStream)
         {
             using var memoryStream = new MemoryStream(data.Array!, data.Offset, data.Count, false);
             using var zlibStream = new ZLibStream(memoryStream, CompressionMode.Decompress);
             zlibStream.CopyTo(outputStream);
         }
-        
+
         public override void Flush()
         {
             m_outputStream.Flush();
@@ -244,7 +253,8 @@ namespace TACTLib.Core {
 
         public override int Read(byte[] buffer, int offset, int count)
         {
-            if (m_outputStream!.Position + count > m_outputStream.Length && m_blockIndex < m_dataBlocks.Length) {
+            if (m_outputStream!.Position + count > m_outputStream.Length && m_blockIndex < m_dataBlocks.Length)
+            {
                 if (!ProcessNextBlock())
                     return 0;
 
@@ -285,7 +295,8 @@ namespace TACTLib.Core {
 
         public override long Seek(long offset, SeekOrigin origin)
         {
-            switch (origin) {
+            switch (origin)
+            {
                 case SeekOrigin.Begin:
                     Position = offset;
                     break;

@@ -1,15 +1,11 @@
-using System.Net.Http;
-using System.Threading;
-using System.Threading.Tasks;
-
 namespace TACTLib.Protocol.NGDP
 {
     public class RibbitHttpClient : NGDPClientBase
     {
         private readonly HttpClient m_httpClient;
         private readonly string m_host;
-        
-        public RibbitHttpClient(string host, HttpClient? httpClient=null)
+
+        public RibbitHttpClient(string host, HttpClient? httpClient = null)
         {
             m_httpClient = httpClient ?? new HttpClient();
             m_host = host;

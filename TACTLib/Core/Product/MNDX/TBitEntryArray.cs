@@ -1,7 +1,4 @@
-﻿using System.Collections.Generic;
-using System.IO;
-
-// https://raw.githubusercontent.com/WoW-Tools/CascLib/master/CascLib/RootHandlers/MNDXRootHandler.cs
+﻿// https://raw.githubusercontent.com/WoW-Tools/CascLib/master/CascLib/RootHandlers/MNDXRootHandler.cs
 
 namespace TACTLib.Core.Product.MNDX
 {

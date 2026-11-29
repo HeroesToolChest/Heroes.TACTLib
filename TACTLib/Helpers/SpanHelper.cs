@@ -1,4 +1,3 @@
-using System;
 using System.Runtime.InteropServices;
 
 namespace TACTLib.Helpers
@@ -12,7 +11,7 @@ namespace TACTLib.Helpers
 
             return result;
         }
-        
+
         public static ReadOnlySpan<T> Advance<T>(scoped ref ReadOnlySpan<T> input, int numEntries)
         {
             var result = input.Slice(0, numEntries);
@@ -27,14 +26,14 @@ namespace TACTLib.Helpers
             input = input.Slice(sizeof(T));
             return ref result;
         }
-        
+
         public static unsafe T ReadStruct<T>(scoped ref ReadOnlySpan<byte> input) where T : unmanaged
         {
             var result = MemoryMarshal.Read<T>(input);
             input = input.Slice(sizeof(T));
             return result;
         }
-        
+
         public static unsafe ReadOnlySpan<T> ReadArray<T>(scoped ref ReadOnlySpan<byte> input, int count) where T : unmanaged
         {
             var resultBytes = Advance(ref input, sizeof(T) * count);

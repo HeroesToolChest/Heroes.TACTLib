@@ -1,9 +1,5 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
-using System.IO;
-using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -11,9 +7,11 @@ using TACTLib.Client;
 using TACTLib.Core.Key;
 using TACTLib.Helpers;
 
-namespace TACTLib.Core {
+namespace TACTLib.Core
+{
     [SuppressMessage("ReSharper", "InconsistentNaming")]
-    public class EncodingHandler {
+    public class EncodingHandler
+    {
         private readonly CKey[] CKeyEKeyHeaderKeys;
         private readonly LinearCKeyEntry[][] CKeyEKeyPages_CKeys;
         // the ekeys of every entry, in one array; LinearCKeyEntry has the offset and count of its own
@@ -34,14 +32,15 @@ namespace TACTLib.Core {
         }
 
         [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-        public EncodingHandler(Stream? stream, bool leaveOpen=false)
+        public EncodingHandler(Stream? stream, bool leaveOpen = false)
         {
             ArgumentNullException.ThrowIfNull(stream);
             using var reader = new BinaryReader(stream, Encoding.UTF8, leaveOpen);
 
             var header = reader.Read<Header>();
             if (header.Signature != 0x4E45 || header.CKeySize != 16 || header.EKeySize != 16 ||
-                header.Version != 1) {
+                header.Version != 1)
+            {
                 throw new InvalidDataException($"EncodingHandler: encoding header invalid (magic: {header.Signature:X4}, csize: {header.CKeySize}, esize: {header.EKeySize})");
             }
             Debug.Assert(header.m_unknown == 0); // asserted by agent
@@ -55,7 +54,8 @@ namespace TACTLib.Core {
             CKeyEKeyPages_CKeys = new LinearCKeyEntry[cKeyEKeyHeaders.Length][];
 
             int structSize;
-            unsafe {
+            unsafe
+            {
                 structSize = sizeof(CKeyEKeyEntry);
             }
             var pageBytes = (int)cKeyEKeyPageSize * 1024;
@@ -65,12 +65,14 @@ namespace TACTLib.Core {
             var eKeysFlat = new FullEKey[(long)cKeyEKeyHeaders.Length * pageBytes / (structSize + 16)];
             var eKeyCount = 0;
 
-            for (var pageIdx = 0; pageIdx < cKeyEKeyHeaders.Length; pageIdx++) {
+            for (var pageIdx = 0; pageIdx < cKeyEKeyHeaders.Length; pageIdx++)
+            {
                 stream.DefinitelyRead(page);
 
                 var pageSpan = (ReadOnlySpan<byte>)page;
                 var entryIdx = 0;
-                while (true) {
+                while (true)
+                {
                     if (pageSpan.Length < structSize) break;
                     var foundEntry = SpanHelper.ReadStruct<CKeyEKeyEntry>(ref pageSpan);
                     if (foundEntry.EKeyCount == 0) break; // end
@@ -79,7 +81,8 @@ namespace TACTLib.Core {
                     if (eKeyCount + ekeyArray.Length > eKeysFlat.Length) Array.Resize(ref eKeysFlat, eKeysFlat.Length * 2);
                     ekeyArray.CopyTo(eKeysFlat.AsSpan(eKeyCount));
 
-                    scratch[entryIdx] = new LinearCKeyEntry {
+                    scratch[entryIdx] = new LinearCKeyEntry
+                    {
                         CKey = foundEntry.CKey,
                         ContentSize = foundEntry.ContentSize,
                         EKeyOffset = eKeyCount,
@@ -100,7 +103,8 @@ namespace TACTLib.Core {
             EKeyESpecHeaderKeys = eKeyESpecHeaders.Select(x => x.FirstKey).ToArray();
             EKeyESpecPages = new EKeyESpecEntry[eKeyESpecHeaders.Length][];
             var esPage = new byte[eKeyESpecPageSize * 1024];
-            for (var pageIdx = 0; pageIdx < eKeyESpecHeaders.Length; pageIdx++) {
+            for (var pageIdx = 0; pageIdx < eKeyESpecHeaders.Length; pageIdx++)
+            {
                 stream.DefinitelyRead(esPage);
 
                 var entries = MemoryMarshal.Cast<byte, EKeyESpecEntry>(esPage);
@@ -115,37 +119,46 @@ namespace TACTLib.Core {
             }
         }
 
-        private bool FindCKey(CKey cKey, out int pageIndex, out int foundIndex) {
+        private bool FindCKey(CKey cKey, out int pageIndex, out int foundIndex)
+        {
             var searchResult = Array.BinarySearch(CKeyEKeyHeaderKeys, cKey);
 
-            if (searchResult >= 0) {
+            if (searchResult >= 0)
+            {
                 pageIndex = searchResult;
-            } else {
+            }
+            else
+            {
                 var firstElementLarger = ~searchResult;
                 pageIndex = firstElementLarger - 1;
                 if (pageIndex < 0) goto NOT_FOUND;
             }
 
-            var speculativeEntry = new LinearCKeyEntry {
+            var speculativeEntry = new LinearCKeyEntry
+            {
                 CKey = cKey
             };
             var entries = CKeyEKeyPages_CKeys[pageIndex];
             foundIndex = Array.BinarySearch(entries, speculativeEntry);
 
-            if (foundIndex >= 0) {
+            if (foundIndex >= 0)
+            {
                 return true;
             }
 
-            NOT_FOUND:
+        NOT_FOUND:
             foundIndex = 0;
             pageIndex = 0;
             return false;
         }
 
-        public bool TryGetEncodingEntry(CKey cKey, out ReadOnlySpan<FullEKey> entry) {
-            if (!FindCKey(cKey, out var pageIndex, out var foundIndex)) {
+        public bool TryGetEncodingEntry(CKey cKey, out ReadOnlySpan<FullEKey> entry)
+        {
+            if (!FindCKey(cKey, out var pageIndex, out var foundIndex))
+            {
                 entry = Array.Empty<FullEKey>();
-                if (cKey != default) {
+                if (cKey != default)
+                {
                     Logger.Debug(nameof(EncodingHandler), $"Unable to get EKey for {cKey.ToHexString()} (This is okay, can be due to bundle encryption)");
                 }
                 //Console.Out.WriteLine($"cant get ekey for {cKey.ToHexString()}. a o");
@@ -157,8 +170,10 @@ namespace TACTLib.Core {
             return true;
         }
 
-        public bool TryGetContentSize(CKey cKey, out uint contentSize) {
-            if (!FindCKey(cKey, out var pageIndex, out var foundIndex)) {
+        public bool TryGetContentSize(CKey cKey, out uint contentSize)
+        {
+            if (!FindCKey(cKey, out var pageIndex, out var foundIndex))
+            {
                 contentSize = 0;
                 return false;
             }
@@ -167,35 +182,42 @@ namespace TACTLib.Core {
             return true;
         }
 
-        private bool TryGetEKeyESpecEntry(FullEKey ekey, out EKeyESpecEntry foundEntry) {
+        private bool TryGetEKeyESpecEntry(FullEKey ekey, out EKeyESpecEntry foundEntry)
+        {
             var searchResult = Array.BinarySearch(EKeyESpecHeaderKeys, ekey);
 
             int pageIndex;
-            if (searchResult >= 0) {
+            if (searchResult >= 0)
+            {
                 pageIndex = searchResult;
-            } else {
+            }
+            else
+            {
                 var firstElementLarger = ~searchResult;
                 pageIndex = firstElementLarger - 1;
                 if (pageIndex < 0) goto NOT_FOUND;
             }
 
-            var speculativeEntry = new EKeyESpecEntry {
+            var speculativeEntry = new EKeyESpecEntry
+            {
                 EKey = ekey
             };
             var entries = EKeyESpecPages[pageIndex];
             var foundIndex = Array.BinarySearch(entries, speculativeEntry);
 
-            if (foundIndex >= 0) {
+            if (foundIndex >= 0)
+            {
                 foundEntry = entries[foundIndex];
                 return true;
             }
-            
-            NOT_FOUND:
+
+        NOT_FOUND:
             foundEntry = default;
             return false;
         }
 
-        public int GetEncodedSize(FullEKey ekey) {
+        public int GetEncodedSize(FullEKey ekey)
+        {
             if (!TryGetEKeyESpecEntry(ekey, out var foundEntry))
             {
                 Logger.Warn(nameof(EncodingHandler), $"Unable to get ESize for {ekey.ToHexString()}. This should not happen");
@@ -205,8 +227,9 @@ namespace TACTLib.Core {
 
             return checked((int)foundEntry.FileSize.ToInt());
         }
-        
-        public int? GetESpecIndex(FullEKey ekey) {
+
+        public int? GetESpecIndex(FullEKey ekey)
+        {
             if (!TryGetEKeyESpecEntry(ekey, out var foundEntry))
             {
                 return null;
@@ -215,17 +238,22 @@ namespace TACTLib.Core {
             return checked((int)foundEntry.ESpecIndex.ToInt());
         }
 
-        public IEnumerable<CKey> GetCKeys() {
-            foreach (var page in CKeyEKeyPages_CKeys) {
-                foreach (var entry in page) {
+        public IEnumerable<CKey> GetCKeys()
+        {
+            foreach (var page in CKeyEKeyPages_CKeys)
+            {
+                foreach (var entry in page)
+                {
                     yield return entry.CKey;
                 }
             }
         }
 
-        public IEnumerable<string> GetESpecs() {
+        public IEnumerable<string> GetESpecs()
+        {
             var pos = 0;
-            while (pos < ESpecBlock.Length) {
+            while (pos < ESpecBlock.Length)
+            {
                 var span = ESpecBlock.AsSpan(pos);
                 var terminatorIdx = span.IndexOf((byte)0);
                 Debug.Assert(terminatorIdx != -1);
@@ -240,7 +268,8 @@ namespace TACTLib.Core {
         }
 
         [StructLayout(LayoutKind.Sequential, Pack = 1)]
-        private struct Header {
+        private struct Header
+        {
             public ushort Signature; // Encoding signature, "EN"
             public byte Version; // Version number
             public byte CKeySize; // Number of bytes in a CKey
@@ -258,40 +287,47 @@ namespace TACTLib.Core {
         }
 
         [StructLayout(LayoutKind.Sequential, Pack = 4)]
-        private struct PageHeader {
+        private struct PageHeader
+        {
             public FullKey FirstKey; // First key in the page
             public MD5Key PageHash; // MD5 of the page
         }
 
         [StructLayout(LayoutKind.Sequential, Pack = 1)]
-        private struct EKeyESpecEntry : IComparable<EKeyESpecEntry> {
+        private struct EKeyESpecEntry : IComparable<EKeyESpecEntry>
+        {
             public FullEKey EKey;
             public UInt32BE ESpecIndex;
             public UInt40BE FileSize;
 
-            public int CompareTo(EKeyESpecEntry other) {
+            public int CompareTo(EKeyESpecEntry other)
+            {
                 return EKey.CompareTo(other.EKey);
             }
         }
 
         [StructLayout(LayoutKind.Sequential, Pack = 1)]
-        private struct CKeyEKeyEntry : IComparable<CKeyEKeyEntry> {
+        private struct CKeyEKeyEntry : IComparable<CKeyEKeyEntry>
+        {
             public ushort EKeyCount; // number of EKeys
             public UInt32BE ContentSize; // decoded size
             public FullKey CKey; // decoded key
 
-            public int CompareTo(CKeyEKeyEntry other) {
+            public int CompareTo(CKeyEKeyEntry other)
+            {
                 return CKey.CompareTo(other.CKey);
             }
         }
 
-        private struct LinearCKeyEntry : IComparable<LinearCKeyEntry> {
+        private struct LinearCKeyEntry : IComparable<LinearCKeyEntry>
+        {
             public CKey CKey;
             public UInt32BE ContentSize;
             public int EKeyOffset;
             public int EKeyCount;
 
-            public int CompareTo(LinearCKeyEntry other) {
+            public int CompareTo(LinearCKeyEntry other)
+            {
                 return CKey.CompareTo(other.CKey);
             }
         }

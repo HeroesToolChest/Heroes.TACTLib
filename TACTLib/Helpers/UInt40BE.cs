@@ -1,8 +1,8 @@
-using System;
 using System.Buffers.Binary;
 using System.Runtime.InteropServices;
 
-namespace TACTLib.Helpers {
+namespace TACTLib.Helpers
+{
     [StructLayout(LayoutKind.Sequential, Pack = 1)]
     public struct UInt40BE
     {
@@ -10,10 +10,12 @@ namespace TACTLib.Helpers {
         private uint m_low;
         //private fixed byte val[5];
 
-        public readonly ulong ToInt() {
+        public readonly ulong ToInt()
+        {
             //return val[4] | (ulong)val[3] << 8 | (ulong)val[2] << 16 | (ulong)val[1] << 24 | (ulong)val[0] << 32;
-            if (BitConverter.IsLittleEndian) {
-                return (ulong) m_high << 32 | BinaryPrimitives.ReverseEndianness(m_low);
+            if (BitConverter.IsLittleEndian)
+            {
+                return (ulong)m_high << 32 | BinaryPrimitives.ReverseEndianness(m_low);
             }
             throw new NotImplementedException();
         }

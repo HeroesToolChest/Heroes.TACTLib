@@ -1,7 +1,4 @@
-﻿using System;
-using System.Diagnostics.CodeAnalysis;
-using System.IO;
-using System.Linq;
+﻿using System.Diagnostics.CodeAnalysis;
 using TACTLib.Agent;
 using TACTLib.Agent.Protobuf;
 using TACTLib.Config;
@@ -15,8 +12,10 @@ using TACTLib.Protocol.NGDP;
 
 // ReSharper disable NotAccessedField.Global
 
-namespace TACTLib.Client {
-    public class ClientHandler {
+namespace TACTLib.Client
+{
+    public class ClientHandler
+    {
         /// <summary>
         /// The <see cref="Product"/> that this container belongs to.
         /// </summary>
@@ -61,14 +60,19 @@ namespace TACTLib.Client {
 
         private bool _seenNonResidentAsset;
 
-        public ClientHandler(string? basePath, ClientCreateArgs createArgs) {
+        public ClientHandler(string? basePath, ClientCreateArgs createArgs)
+        {
             CreateArgs = createArgs;
 
-            if (basePath == "?autodetect") {
+            if (basePath == "?autodetect")
+            {
                 using var _ = new PerfCounter("AgentDatabase::ctor`string`bool");
-                try {
+                try
+                {
                     basePath = new AgentDatabase().Data.ProductInstall.FirstOrDefault(x => x.ProductCode == CreateArgs.Product)?.Settings?.InstallPath;
-                } catch {
+                }
+                catch
+                {
                     basePath = "";
                 }
             }
@@ -76,20 +80,26 @@ namespace TACTLib.Client {
             BasePath = basePath ?? ""; // should it be empty string? lol
             ProductCode = CreateArgs.Product;
 
-            if (CreateArgs.UseContainer) {
-                if (!Directory.Exists(BasePath)) {
+            if (CreateArgs.UseContainer)
+            {
+                if (!Directory.Exists(BasePath))
+                {
                     throw new FileNotFoundException($"Invalid archive directory. Directory {BasePath} does not exist. Please specify a valid directory.");
                 }
 
                 // if someone specified a flavor, try and see what flavor and fix the base path
                 var flavorInfoPath = Path.Combine(BasePath, ".flavor.info");
-                if (File.Exists(flavorInfoPath)) {
-                    try {
+                if (File.Exists(flavorInfoPath))
+                {
+                    try
+                    {
                         // mixed installation, store the product code to be used below
                         ProductCode = File.ReadLines(flavorInfoPath).Skip(1).First();
                         BasePath = Path.GetFullPath(Path.Combine(BasePath, "../")); // base path is a directory up from the flavor
                         Logger.Info("Core", $".flavor.info detected. Found product \"{ProductCode}\"");
-                    } catch (Exception ex) {
+                    }
+                    catch (Exception ex)
+                    {
                         Logger.Warn("Core", $"Failed reading .flavor.info file! {ex.Message}");
                     }
                 }
@@ -97,33 +107,46 @@ namespace TACTLib.Client {
                 ProductCode ??= ProductHelpers.TryGetUIDFromProduct(ProductHelpers.TryGetProductFromLocalInstall(BasePath));
             }
 
-            if (Product == TACTProduct.Unknown) {
+            if (Product == TACTProduct.Unknown)
+            {
                 throw new Exception($"Failed to determine TACT Product at `{BasePath}`");
             }
 
             ThrowIfProductNotSupported(Product, ProductCode);
 
-            if (CreateArgs.VersionSource == ClientCreateArgs.InstallMode.Local) {
+            if (CreateArgs.VersionSource == ClientCreateArgs.InstallMode.Local)
+            {
                 // ensure to see the .build.info file exists. if it doesn't then we can't continue
                 var installationInfoPath = Path.Combine(BasePath, CreateArgs.InstallInfoFileName) + CreateArgs.ExtraFileEnding;
-                if (!File.Exists(installationInfoPath)) {
+                if (!File.Exists(installationInfoPath))
+                {
                     throw new FileNotFoundException($"Invalid archive directory! {installationInfoPath} was not found. You must provide the path to a valid install.");
                 }
 
                 InstallationInfoFile = new InstallationInfoFile(installationInfoPath);
             }
 
-            if (CreateArgs.VersionSource == ClientCreateArgs.InstallMode.Local) {
+            if (CreateArgs.VersionSource == ClientCreateArgs.InstallMode.Local)
+            {
                 InstallationInfo = new InstallationInfo(InstallationInfoFile!.Values, ProductCode!);
-            } else {
+            }
+            else
+            {
                 NGDPClientBase ngdpClient;
-                if (createArgs.CustomNGDPClient != null) {
+                if (createArgs.CustomNGDPClient != null)
+                {
                     ngdpClient = createArgs.CustomNGDPClient;
-                } else if (CreateArgs.OnlineRootHost.StartsWith("https:")) {
+                }
+                else if (CreateArgs.OnlineRootHost.StartsWith("https:"))
+                {
                     ngdpClient = new RibbitHttpClient(CreateArgs.OnlineRootHost);
-                } else if (CreateArgs.OnlineRootHost.StartsWith("ribbit:")) {
+                }
+                else if (CreateArgs.OnlineRootHost.StartsWith("ribbit:"))
+                {
                     ngdpClient = new RibbitTcpClient(CreateArgs.OnlineRootHost);
-                } else {
+                }
+                else
+                {
                     ngdpClient = new NGDPClient(CreateArgs.OnlineRootHost);
                 }
 
@@ -132,53 +155,68 @@ namespace TACTLib.Client {
                 InstallationInfo = new InstallationInfo(installationInfoData);
             }
 
-            if (CreateArgs.OverrideCDNServer != null) {
+            if (CreateArgs.OverrideCDNServer != null)
+            {
                 InstallationInfo.Values["CDNHosts"] = CreateArgs.OverrideCDNServer;
             }
-            if (CreateArgs.OverrideCDNConfig != null) {
+            if (CreateArgs.OverrideCDNConfig != null)
+            {
                 InstallationInfo.Values["CDNKey"] = CreateArgs.OverrideCDNConfig;
             }
-            if (CreateArgs.OverrideBuildConfig != null) {
+            if (CreateArgs.OverrideBuildConfig != null)
+            {
                 InstallationInfo.Values["BuildKey"] = CreateArgs.OverrideBuildConfig;
             }
-            if (CreateArgs.OverrideVersionName != null) {
+            if (CreateArgs.OverrideVersionName != null)
+            {
                 InstallationInfo.Values["Version"] = CreateArgs.OverrideVersionName;
             }
-            
-            if (CreateArgs.Online) {
+
+            if (CreateArgs.Online)
+            {
                 CDNClient = createArgs.CustomCDNClient ?? new HttpCDNClient(null);
                 CDNClient.SetClientHandler(this);
             }
 
             // try to load the agent database and use the selected language if we don't already have one specified
-            if (CreateArgs.UseContainer) {
+            if (CreateArgs.UseContainer)
+            {
                 AgentProduct = TryGetAgentDatabase();
-                if (AgentProduct != null) {
-                    if (string.IsNullOrWhiteSpace(CreateArgs.TextLanguage)) {
+                if (AgentProduct != null)
+                {
+                    if (string.IsNullOrWhiteSpace(CreateArgs.TextLanguage))
+                    {
                         CreateArgs.TextLanguage = AgentProduct.Settings.SelectedTextLanguage;
                     }
 
-                    if (string.IsNullOrWhiteSpace(CreateArgs.SpeechLanguage)) {
+                    if (string.IsNullOrWhiteSpace(CreateArgs.SpeechLanguage))
+                    {
                         CreateArgs.SpeechLanguage = AgentProduct.Settings.SelectedSpeechLanguage;
                     }
                 }
             }
 
-            if (string.IsNullOrEmpty(CreateArgs.TextLanguage) && string.IsNullOrEmpty(CreateArgs.SpeechLanguage)) {
+            if (string.IsNullOrEmpty(CreateArgs.TextLanguage) && string.IsNullOrEmpty(CreateArgs.SpeechLanguage))
+            {
                 Logger.Error("Core", "Failed to detect language! Defaulting to enUS");
                 CreateArgs.TextLanguage = "enUS";
                 CreateArgs.SpeechLanguage = "enUS";
-            } else if (string.IsNullOrEmpty(CreateArgs.TextLanguage)) {
+            }
+            else if (string.IsNullOrEmpty(CreateArgs.TextLanguage))
+            {
                 Logger.Error("Core", "Failed to detect text language! Defaulting to enUS");
                 CreateArgs.TextLanguage = "enUS";
-            } else if (string.IsNullOrEmpty(CreateArgs.SpeechLanguage)) {
+            }
+            else if (string.IsNullOrEmpty(CreateArgs.SpeechLanguage))
+            {
                 Logger.Error("Core", "Failed to detect speech language! Defaulting to enUS");
                 CreateArgs.SpeechLanguage = "enUS";
             }
 
             Logger.Info("CASC", $"{Product} build {InstallationInfo.Values["Version"]}");
 
-            if (CreateArgs.UseContainer) {
+            if (CreateArgs.UseContainer)
+            {
                 Logger.Info("CASC", "Initializing...");
                 using var _ = new PerfCounter("ContainerHandler::ctor`ClientHandler");
                 ContainerHandler = new ContainerHandler(this);
@@ -187,10 +225,14 @@ namespace TACTLib.Client {
             using (var _ = new PerfCounter("ConfigHandler::ctor`ClientHandler"))
                 ConfigHandler = ConfigHandler.ForDynamicContainer(this);
 
-            if (CreateArgs.Online) {
-                if (CanShareCDNData(CreateArgs.TryShareCDNIndexWithHandler)) {
+            if (CreateArgs.Online)
+            {
+                if (CanShareCDNData(CreateArgs.TryShareCDNIndexWithHandler))
+                {
                     CDNIndex = CreateArgs.TryShareCDNIndexWithHandler.CDNIndex;
-                } else {
+                }
+                else
+                {
                     using var _ = new PerfCounter("CDNIndexHandler::Initialize`ClientHandler");
                     CDNIndex = CDNIndexHandler.Initialize(this);
                 }
@@ -210,12 +252,14 @@ namespace TACTLib.Client {
             Logger.Info("CASC", "Ready");
         }
 
-        public IProductHandler? CreateProductHandler() {
+        public IProductHandler? CreateProductHandler()
+        {
             using var _ = new PerfCounter("ProductHandlerFactory::GetHandler`TACTProduct`ClientHandler`Stream");
             return ProductHandlerFactory.GetHandler(Product, this, OpenCKey(ConfigHandler.BuildConfig.Root.ContentKey));
         }
 
-        private bool CanShareCDNData([NotNullWhen(true)] ClientHandler? other) {
+        private bool CanShareCDNData([NotNullWhen(true)] ClientHandler? other)
+        {
             if (other?.CDNIndex == null) return false;
 
             var cdnConfig = ConfigHandler.CDNConfig;
@@ -223,36 +267,43 @@ namespace TACTLib.Client {
 
             var archivesMatch = CanShareCDNData(cdnConfig, otherCDNConfig);
 
-            if (!archivesMatch) {
+            if (!archivesMatch)
+            {
                 Logger.Warn("CDN", "Builds are using different CDN archives. Unable to share data");
             }
             return archivesMatch;
         }
 
-        private static bool CanShareCDNData(CDNConfig cdnConfig, CDNConfig otherCDNConfig) {
+        private static bool CanShareCDNData(CDNConfig cdnConfig, CDNConfig otherCDNConfig)
+        {
             if (otherCDNConfig.Archives.Count != cdnConfig.Archives.Count) return false;
 
-            for (var i = 0; i < cdnConfig.Archives.Count; i++) {
+            for (var i = 0; i < cdnConfig.Archives.Count; i++)
+            {
                 if (otherCDNConfig.Archives[i] != cdnConfig.Archives[i]) return false;
             }
 
             return true;
         }
 
-        public Stream? OpenEKey(FullEKey fullEKey, int eSize) {  // ekey = value of ckey in encoding table
+        public Stream? OpenEKey(FullEKey fullEKey, int eSize)
+        {  // ekey = value of ckey in encoding table
             var fromContainer = TryOpenEKeyFromContainer(fullEKey, eSize);
             if (fromContainer != null) return fromContainer;
 
             return TryOpenEKeyFromRemote(fullEKey, eSize);
         }
 
-        public Stream? OpenCKey(CKey key) {
+        public Stream? OpenCKey(CKey key)
+        {
             // todo: EncodingHandler can't be null after constructor has finished, but can be during init
-            if (EncodingHandler != null && EncodingHandler.TryGetEncodingEntry(key, out var eKeys) && eKeys.Length > 0) {
+            if (EncodingHandler != null && EncodingHandler.TryGetEncodingEntry(key, out var eKeys) && eKeys.Length > 0)
+            {
                 var fromContainer = TryOpenEKeyListFromContainer(eKeys);
                 if (fromContainer != null) return fromContainer;
 
-                if (CreateArgs.VersionSource == ClientCreateArgs.InstallMode.Local && !_seenNonResidentAsset && CreateArgs.Online) {
+                if (CreateArgs.VersionSource == ClientCreateArgs.InstallMode.Local && !_seenNonResidentAsset && CreateArgs.Online)
+                {
                     Logger.Error("CASC", "Due to an issue with the Battle.net updater (and your install), DataTool has to download some game assets from the CDN. The tool will still work properly.");
                     _seenNonResidentAsset = true;
                 }
@@ -265,24 +316,30 @@ namespace TACTLib.Client {
             return TryOpenRemoteLooseFile(key);
         }
 
-        private Stream? TryOpenEKeyListFromContainer(ReadOnlySpan<FullEKey> eKeys) {
+        private Stream? TryOpenEKeyListFromContainer(ReadOnlySpan<FullEKey> eKeys)
+        {
             if (ContainerHandler == null) return null;
             if (EncodingHandler == null) return null; // cant get here but okay
 
-            foreach (var ekey in eKeys) {
+            foreach (var ekey in eKeys)
+            {
                 var fromContainer = TryOpenEKeyFromContainer(ekey, EncodingHandler.GetEncodedSize(ekey));
                 if (fromContainer != null) return fromContainer;
             }
             return null;
         }
 
-        private Stream? TryOpenEKeyFromContainer(FullEKey fullEKey, int eSize) {
+        private Stream? TryOpenEKeyFromContainer(FullEKey fullEKey, int eSize)
+        {
             if (ContainerHandler == null) return null;
             if (!ContainerHandler.CheckResidency(fullEKey)) return null;
-            try {
+            try
+            {
                 var cascBlte = OpenEKeyFromContainer(fullEKey, eSize);
                 if (cascBlte != null) return cascBlte;
-            } catch (Exception e) {
+            }
+            catch (Exception e)
+            {
                 if (e is BLTEKeyException) throw;
                 if (!CreateArgs.Online) throw;
                 Logger.Warn("CASC", $"Unable to open {fullEKey.ToHexString()} from CASC. Will try to download. Exception: {e}");
@@ -290,14 +347,16 @@ namespace TACTLib.Client {
             return null;
         }
 
-        private Stream? OpenEKeyFromContainer(FullEKey fullEKey, int eSize) {  // ekey = value of ckey in encoding table
+        private Stream? OpenEKeyFromContainer(FullEKey fullEKey, int eSize)
+        {  // ekey = value of ckey in encoding table
             if (ContainerHandler == null) return null;
             var fromContainer = ContainerHandler.OpenEKey(fullEKey, eSize);
             if (fromContainer == null) throw new Exception($"failed to load local file {fullEKey.ToHexString()} (it was marked resident)");
             return TryDecodeToStream(fromContainer);
         }
 
-        private Stream? TryOpenEKeyFromRemote(FullEKey fullEKey, int eSize) {
+        private Stream? TryOpenEKeyFromRemote(FullEKey fullEKey, int eSize)
+        {
             if (!CreateArgs.Online) return null;
 
             var archiveResult = TryOpenRemoteArchivedFile(fullEKey);
@@ -310,7 +369,8 @@ namespace TACTLib.Client {
             return null;
         }
 
-        private Stream? TryOpenRemoteArchivedFile(FullEKey fullEKey) {
+        private Stream? TryOpenRemoteArchivedFile(FullEKey fullEKey)
+        {
             if (CDNIndex == null) return null;
             if (!CDNIndex.TryGetIndexEntry(fullEKey, out var cdnIdx)) return null;
             var encodedData = CDNIndex.OpenIndexEntry(cdnIdx);
@@ -318,7 +378,8 @@ namespace TACTLib.Client {
             return TryDecodeToStream(encodedData);
         }
 
-        private Stream? TryOpenRemoteLooseFile(FullEKey fullKey) {
+        private Stream? TryOpenRemoteLooseFile(FullEKey fullKey)
+        {
             if (CDNIndex == null) return null;
             if (!CDNIndex.IsLooseFile(fullKey)) return null;
             var encodedData = CDNClient!.FetchLooseData(fullKey);
@@ -326,19 +387,24 @@ namespace TACTLib.Client {
             return TryDecodeToStream(encodedData);
         }
 
-        private MemoryStream? TryDecodeToStream(ArraySegment<byte>? data) {
+        private MemoryStream? TryDecodeToStream(ArraySegment<byte>? data)
+        {
             if (data == null) return null;
             return new MemoryStream(BLTEDecoder.Decode(this, data.Value.AsSpan()), false);
         }
 
-        public Stream? OpenConfigKey(string key) {
-            if (ContainerHandler is ContainerHandler dynamicContainer) {
+        public Stream? OpenConfigKey(string key)
+        {
+            if (ContainerHandler is ContainerHandler dynamicContainer)
+            {
                 var path = dynamicContainer.GetConfigFilePath(key);
-                if (File.Exists(path + CreateArgs.ExtraFileEnding)) {
+                if (File.Exists(path + CreateArgs.ExtraFileEnding))
+                {
                     return File.OpenRead(path + CreateArgs.ExtraFileEnding);
                 }
 
-                if (File.Exists(path)) {
+                if (File.Exists(path))
+                {
                     return File.OpenRead(path);
                 }
             }
@@ -358,7 +424,8 @@ namespace TACTLib.Client {
         /// Throws if <paramref name="product"/> is not Heroes of the Storm, the only product this library loads.
         /// </summary>
         /// <exception cref="NotSupportedException"><paramref name="product"/> is not <see cref="TACTProduct.HeroesOfTheStorm"/>.</exception>
-        public static void ThrowIfProductNotSupported(TACTProduct product, string? productCode = null) {
+        public static void ThrowIfProductNotSupported(TACTProduct product, string? productCode = null)
+        {
             if (product == TACTProduct.HeroesOfTheStorm) return;
 
             var code = string.IsNullOrEmpty(productCode) ? "" : $" (\"{productCode}\")";
@@ -368,14 +435,19 @@ namespace TACTLib.Client {
         /// <summary>
         /// Tries to load an agent database for the current product
         /// </summary>
-        public ProductInstall? TryGetAgentDatabase() {
-            try {
+        public ProductInstall? TryGetAgentDatabase()
+        {
+            try
+            {
                 var dbPath = Path.Combine(BasePath, CreateArgs.ProductDatabaseFilename);
-                if (File.Exists(dbPath)) {
+                if (File.Exists(dbPath))
+                {
                     using var _ = new PerfCounter("AgentDatabase::ctor`string`bool");
                     return new AgentDatabase(dbPath).Data.ProductInstall.FirstOrDefault(x => x.ProductCode == ProductCode);
                 }
-            } catch (Exception ex) {
+            }
+            catch (Exception ex)
+            {
                 Logger.Warn("Core", $"Failed loading Agent DB. {ex.Message}. This can be ignored.");
             }
 

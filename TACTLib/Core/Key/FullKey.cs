@@ -1,5 +1,4 @@
-﻿using System;
-using System.Buffers.Binary;
+﻿using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
@@ -7,7 +6,8 @@ using System.Runtime.InteropServices;
 using TACTLib.Helpers;
 using static TACTLib.Utils;
 
-namespace TACTLib.Core.Key {
+namespace TACTLib.Core.Key
+{
     /// <summary>
     /// Content Key
     /// </summary>
@@ -15,7 +15,8 @@ namespace TACTLib.Core.Key {
     [InlineArray(CASC_FULL_KEY_SIZE)]
     [DebuggerDisplay("{ToHexString()}")]
     [SuppressMessage("ReSharper", "UseSymbolAlias")]
-    public struct FullKey : IComparable<FullKey>, IEquatable<FullKey> {
+    public struct FullKey : IComparable<FullKey>, IEquatable<FullKey>
+    {
         // ReSharper disable once InconsistentNaming
         /// <summary>Content Key size, in bytes</summary>
         public const int CASC_FULL_KEY_SIZE = 16;
@@ -26,7 +27,8 @@ namespace TACTLib.Core.Key {
         /// Convert to a hex string
         /// </summary>
         /// <returns>Hex string</returns>
-        public readonly string ToHexString() {
+        public readonly string ToHexString()
+        {
             return Extensions.ToHexString(this);
         }
 
@@ -35,7 +37,8 @@ namespace TACTLib.Core.Key {
         /// </summary>
         /// <param name="string">Source string</param>
         /// <returns>Created FullKey</returns>
-        public static FullKey FromString(ReadOnlySpan<char> @string) {
+        public static FullKey FromString(ReadOnlySpan<char> @string)
+        {
             return FromByteArray(StringToByteArray(@string));
         }
 
@@ -45,24 +48,28 @@ namespace TACTLib.Core.Key {
         /// <param name="array">Source array</param>
         /// <returns></returns>
         /// <exception cref="ArgumentException">Array length != <see cref="CASC_FULL_KEY_SIZE"/></exception>
-        public static FullKey FromByteArray(ReadOnlySpan<byte> array) {
+        public static FullKey FromByteArray(ReadOnlySpan<byte> array)
+        {
             if (array.Length < CASC_FULL_KEY_SIZE)
                 throw new ArgumentException($"array size < {CASC_FULL_KEY_SIZE}");
 
             return MemoryMarshal.Read<FullKey>(array);
         }
 
-        public readonly TruncatedKey AsTruncated() {
+        public readonly TruncatedKey AsTruncated()
+        {
             return MemoryMarshal.Read<TruncatedKey>(this);
         }
 
-        public readonly int CompareTo(FullKey other) {
+        public readonly int CompareTo(FullKey other)
+        {
             return FullKeyCompare(this, other);
         }
 
-        public static int FullKeyCompare(FullKey left, FullKey right) {
-            var leftSpan = (ReadOnlySpan<byte>) left;
-            var rightSpan = (ReadOnlySpan<byte>) right;
+        public static int FullKeyCompare(FullKey left, FullKey right)
+        {
+            var leftSpan = (ReadOnlySpan<byte>)left;
+            var rightSpan = (ReadOnlySpan<byte>)right;
 
             var leftU0 = BinaryPrimitives.ReadUInt64BigEndian(leftSpan);
             var rightU0 = BinaryPrimitives.ReadUInt64BigEndian(rightSpan);
@@ -75,7 +82,8 @@ namespace TACTLib.Core.Key {
             return leftU1.CompareTo(rightU1);
         }
 
-        public bool Equals(FullKey other) {
+        public bool Equals(FullKey other)
+        {
             return FullKeyCompare(this, other) == 0;
         }
 
@@ -84,7 +92,8 @@ namespace TACTLib.Core.Key {
         public static bool operator ==(FullKey left, FullKey right) => left.Equals(right);
         public static bool operator !=(FullKey left, FullKey right) => !(left == right);
 
-        public override int GetHashCode() {
+        public override int GetHashCode()
+        {
             var h = new HashCode();
             h.AddBytes(this);
             return h.ToHashCode();

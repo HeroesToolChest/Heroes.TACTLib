@@ -1,12 +1,13 @@
-using System;
-
-namespace TACTLib.Exceptions {
+namespace TACTLib.Exceptions
+{
     /// <summary>Thrown when the BLTE reader encounters invalid data</summary>
     [Serializable]
-    public class BLTEDecoderException : Exception {
+    public class BLTEDecoderException : Exception
+    {
         public readonly byte[]? BLTEData;
 
-        public BLTEDecoderException(byte[]? data, string message) : base(message) {
+        public BLTEDecoderException(byte[]? data, string message) : base(message)
+        {
             BLTEData = data;
         }
 

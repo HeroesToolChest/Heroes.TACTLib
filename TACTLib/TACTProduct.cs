@@ -1,9 +1,7 @@
-using System;
-using System.IO;
-using System.Linq;
-
-namespace TACTLib {
-    public enum TACTProduct {
+namespace TACTLib
+{
+    public enum TACTProduct
+    {
         /// <summary>fallback</summary>
         Unknown,
 
@@ -51,20 +49,23 @@ namespace TACTLib {
 
         /// <summary>odin</summary>
         ModernWarfare,
-        
+
         /// <summary>fenris</summary>
         Diablo4,
     }
 
-    public static class ProductHelpers {
+    public static class ProductHelpers
+    {
         /// <summary>
         /// Get <see cref="TACTProduct"/> from product uid
         /// </summary>
         /// <param name="uid">Product uid</param>
         /// <returns>Product type</returns>
         /// <exception cref="NotImplementedException">Product is unknown</exception>
-        public static TACTProduct ProductFromUID(string? uid) {
-            if (string.IsNullOrEmpty(uid)) {
+        public static TACTProduct ProductFromUID(string? uid)
+        {
+            if (string.IsNullOrEmpty(uid))
+            {
                 throw new ArgumentNullException(nameof(uid), "Cannot find TACT Product from null or empty product code");
             }
 
@@ -104,15 +105,18 @@ namespace TACTLib {
             if (uid.StartsWith("dst2"))
                 return TACTProduct.Destiny2;
 
-            if (uid.StartsWith("viper")) {
+            if (uid.StartsWith("viper"))
+            {
                 return TACTProduct.BlackOps4;
             }
 
-            if (uid.StartsWith("odin")) {
+            if (uid.StartsWith("odin"))
+            {
                 return TACTProduct.ModernWarfare;
             }
 
-            if (uid.StartsWith("fenris")) {
+            if (uid.StartsWith("fenris"))
+            {
                 return TACTProduct.Diablo4;
             }
 
@@ -125,8 +129,10 @@ namespace TACTLib {
         /// <param name="product">product</param>
         /// <returns>Product type</returns>
         /// <exception cref="ArgumentOutOfRangeException">Product is unknown</exception>
-        public static string UIDFromProduct(TACTProduct product) {
-            switch (product) {
+        public static string UIDFromProduct(TACTProduct product)
+        {
+            switch (product)
+            {
                 case TACTProduct.HeroesOfTheStorm:
                     return "hero";
                 case TACTProduct.Hearthstone:
@@ -162,16 +168,20 @@ namespace TACTLib {
             }
         }
 
-        private static bool ScanExecutable(string path, string test) {
+        private static bool ScanExecutable(string path, string test)
+        {
             if (!Directory.Exists(path)) return false;
 
-            var possibilities = new [] { test + ".exe", test + ".app", test };
-            var flavors = (new [] { path }).Concat(Directory.EnumerateDirectories(path, "*", SearchOption.TopDirectoryOnly));
+            var possibilities = new[] { test + ".exe", test + ".app", test };
+            var flavors = (new[] { path }).Concat(Directory.EnumerateDirectories(path, "*", SearchOption.TopDirectoryOnly));
 
-            foreach (var flavor in flavors) {
-                foreach (var possibility in possibilities) {
+            foreach (var flavor in flavors)
+            {
+                foreach (var possibility in possibilities)
+                {
                     var combined = Path.Combine(flavor, possibility);
-                    if (File.Exists(combined) || Directory.Exists(combined)) {
+                    if (File.Exists(combined) || Directory.Exists(combined))
+                    {
                         return true;
                     }
                 }
@@ -184,7 +194,8 @@ namespace TACTLib {
         /// <param name="path">Container base path</param>
         /// <returns>Detected product</returns>
         /// <exception cref="NotImplementedException">Unable to recognise product type</exception>
-        public static TACTProduct ProductFromLocalInstall(string path) {
+        public static TACTProduct ProductFromLocalInstall(string path)
+        {
             if (Directory.Exists(Path.Combine(path, "HeroesData")))
                 return TACTProduct.HeroesOfTheStorm;
 
@@ -197,7 +208,8 @@ namespace TACTLib {
             if (ScanExecutable(path, "Warcraft III"))
                 return TACTProduct.Warcraft3;
 
-            if (Directory.Exists(Path.Combine(path, "Data")) || Directory.Exists(Path.Combine(path, "data"))) {
+            if (Directory.Exists(Path.Combine(path, "Data")) || Directory.Exists(Path.Combine(path, "data")))
+            {
                 if (ScanExecutable(path, "Diablo III") || ScanExecutable(path, "Diablo III Launcher"))
                     return TACTProduct.Diablo3;
 
@@ -229,30 +241,43 @@ namespace TACTLib {
             throw new NotImplementedException("Unable to detect product from local install. Invalid directory?"); // hmm
         }
 
-        public static TACTProduct TryGetProductFromLocalInstall(string path) {
-            try {
+        public static TACTProduct TryGetProductFromLocalInstall(string path)
+        {
+            try
+            {
                 return ProductFromLocalInstall(path);
-            } catch {
+            }
+            catch
+            {
                 return TACTProduct.Unknown;
             }
         }
 
-        public static string? TryGetUIDFromProduct(TACTProduct product) {
-            try {
+        public static string? TryGetUIDFromProduct(TACTProduct product)
+        {
+            try
+            {
                 return UIDFromProduct(product);
-            } catch {
+            }
+            catch
+            {
                 return null;
             }
         }
 
-        public static TACTProduct TryGetProductFromUID(string? productCode) {
-            if (string.IsNullOrEmpty(productCode)) {
+        public static TACTProduct TryGetProductFromUID(string? productCode)
+        {
+            if (string.IsNullOrEmpty(productCode))
+            {
                 return TACTProduct.Unknown;
             }
 
-            try {
+            try
+            {
                 return ProductFromUID(productCode);
-            } catch {
+            }
+            catch
+            {
                 return TACTProduct.Unknown;
             }
         }

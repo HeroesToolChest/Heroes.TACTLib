@@ -1,10 +1,11 @@
-﻿using System;
-using System.Diagnostics.CodeAnalysis;
+﻿using System.Diagnostics.CodeAnalysis;
 
-namespace TACTLib.Core.Product {
+namespace TACTLib.Core.Product
+{
     [Flags]
     [SuppressMessage("ReSharper", "InconsistentNaming")]
-    public enum Locale : uint {
+    public enum Locale : uint
+    {
         All = 0xFFFFFFFF,
         None = 0,
         Internal = 0x1,
