@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="TACTLib/TACTLib.csproj" />
+  <Project Path="TACTLibTest/TACTLibTest.csproj" />
+</Solution>
