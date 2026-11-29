@@ -114,8 +114,6 @@ namespace TACTLib.Protocol
 
         private void ConstructHashMap(int totalIndexEntryCount)
         {
-            using var _ = new PerfCounter("CDNIndexHandler::ConstructHashMap");
-
             CDNIndexMap.EnsureCapacity(totalIndexEntryCount);
             for (var archiveIdx = 0; archiveIdx < IntermediateArchiveIndices!.Length; archiveIdx++)
             {

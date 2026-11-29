@@ -6,7 +6,6 @@ using TACTLib.Container;
 using TACTLib.Core;
 using TACTLib.Core.Product;
 using TACTLib.Exceptions;
-using TACTLib.Helpers;
 using TACTLib.Protocol;
 using TACTLib.Protocol.NGDP;
 
@@ -66,7 +65,6 @@ namespace TACTLib.Client
 
             if (basePath == "?autodetect")
             {
-                using var _ = new PerfCounter("AgentDatabase::ctor`string`bool");
                 try
                 {
                     basePath = new AgentDatabase().Data.ProductInstall.FirstOrDefault(x => x.ProductCode == CreateArgs.Product)?.Settings?.InstallPath;
@@ -150,7 +148,6 @@ namespace TACTLib.Client
                     ngdpClient = new NGDPClient(CreateArgs.OnlineRootHost);
                 }
 
-                using var _ = new PerfCounter("NGDPClientBase::CreateInstallationInfo`string`string");
                 var installationInfoData = ngdpClient.CreateInstallationInfo(GetProduct()!, CreateArgs.OnlineRegion);
                 InstallationInfo = new InstallationInfo(installationInfoData);
             }
@@ -218,12 +215,10 @@ namespace TACTLib.Client
             if (CreateArgs.UseContainer)
             {
                 Logger.Info("CASC", "Initializing...");
-                using var _ = new PerfCounter("ContainerHandler::ctor`ClientHandler");
                 ContainerHandler = new ContainerHandler(this);
             }
 
-            using (var _ = new PerfCounter("ConfigHandler::ctor`ClientHandler"))
-                ConfigHandler = ConfigHandler.ForDynamicContainer(this);
+            ConfigHandler = ConfigHandler.ForDynamicContainer(this);
 
             if (CreateArgs.Online)
             {
@@ -233,7 +228,6 @@ namespace TACTLib.Client
                 }
                 else
                 {
-                    using var _ = new PerfCounter("CDNIndexHandler::Initialize`ClientHandler");
                     CDNIndex = CDNIndexHandler.Initialize(this);
                 }
             }
@@ -241,8 +235,7 @@ namespace TACTLib.Client
             // for testing local cdn index init but remote data:
             //ContainerHandler = null;
 
-            using (var _ = new PerfCounter("EncodingHandler::ctor`ClientHandler"))
-                EncodingHandler = new EncodingHandler(this);
+            EncodingHandler = new EncodingHandler(this);
 
             if (CreateArgs.LoadRoot)
             {
@@ -254,7 +247,6 @@ namespace TACTLib.Client
 
         public IProductHandler? CreateProductHandler()
         {
-            using var _ = new PerfCounter("ProductHandlerFactory::GetHandler`TACTProduct`ClientHandler`Stream");
             return ProductHandlerFactory.GetHandler(Product, this, OpenCKey(ConfigHandler.BuildConfig.Root.ContentKey));
         }
 
@@ -442,7 +434,6 @@ namespace TACTLib.Client
                 var dbPath = Path.Combine(BasePath, CreateArgs.ProductDatabaseFilename);
                 if (File.Exists(dbPath))
                 {
-                    using var _ = new PerfCounter("AgentDatabase::ctor`string`bool");
                     return new AgentDatabase(dbPath).Data.ProductInstall.FirstOrDefault(x => x.ProductCode == ProductCode);
                 }
             }

@@ -1,7 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
 using TACTLib.Client;
-using TACTLib.Helpers;
 
 namespace TACTLib.Core.Product
 {
@@ -16,8 +15,7 @@ namespace TACTLib.Core.Product
             var handlerType = GetHandlerType(product);
             if (handlerType == null) return null;
 
-            using (var _ = new PerfCounter($"{handlerType.Name}::ctor`ClientHandler`Stream"))
-                return (IProductHandler)Activator.CreateInstance(handlerType, client, root)!;
+            return (IProductHandler)Activator.CreateInstance(handlerType, client, root)!;
         }
 
         public static Type? GetHandlerType(TACTProduct product)
