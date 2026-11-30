@@ -1,4 +1,4 @@
-﻿using System.Collections.Concurrent;
+using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
@@ -14,7 +14,7 @@ namespace TACTLib.Core.Product.MNDX;
 public class MNDXEntry
 {
     public CKey Key { get; set; }
-    public string Path { get; set; }
+    public required string Path { get; set; }
     public Locale Locale { get; set; }
 }
 

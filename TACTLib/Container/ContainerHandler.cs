@@ -31,7 +31,6 @@ public class ContainerHandler : IContainerHandler
     private readonly Dictionary<int, SafeFileHandle> m_dataFiles;
     private readonly EKeyEntry[][] IndexEntryBuckets = new EKeyEntry[CASC_INDEX_COUNT][];
 
-    private bool m_seenCorruptHeader;
     private bool m_disposed;
     //private static unsafe ReadOnlySpan<byte> ZEROED_HEADER => new byte[sizeof(DataHeader)];
     public static bool ALLOW_CORRUPT_HEADER = true;

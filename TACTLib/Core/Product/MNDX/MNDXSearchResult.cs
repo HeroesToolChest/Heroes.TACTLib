@@ -1,4 +1,4 @@
-﻿// https://raw.githubusercontent.com/WoW-Tools/CascLib/master/CascLib/RootHandlers/MNDXRootHandler.cs
+// https://raw.githubusercontent.com/WoW-Tools/CascLib/master/CascLib/RootHandlers/MNDXRootHandler.cs
 
 namespace TACTLib.Core.Product.MNDX;
 
@@ -19,7 +19,7 @@ internal class MNDXSearchResult
         maskLength = value.Length;
     }
 
-    public string FoundPath { get; private set; }       // Found path name
+    public string FoundPath { get; private set; } = string.Empty; // Found path name
     public int FileNameIndex { get; private set; }      // Index of the file name
     public SearchBuffer Buffer { get; private set; }
 
