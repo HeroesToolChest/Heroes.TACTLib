@@ -470,7 +470,7 @@ public class ClientHandler : IDisposable
             return null;
 
         // a pooled array goes back to the pool when the caller disposes the stream
-        var decoded = BLTEDecoder.DecodePooled(data.Value.AsSpan(), out var decodedSize, out var isPooled);
+        var decoded = BLTEDecoder.DecodePooled(data.Value.AsSpan(), CreateArgs.MaxDegreeOfParallelism, out var decodedSize, out var isPooled);
 
         return isPooled ? new PooledMemoryStream(decoded, decodedSize) : new MemoryStream(decoded, 0, decodedSize, false);
     }

@@ -108,12 +108,13 @@ public class CDNIndexHandler : IDisposable
         var progressTotal = Archives.Count + 1;
 
         IntermediateArchiveIndices = new IntermediateIndexEntry[Archives.Count][][];
+        var maxParallelism = client.CreateArgs.MaxCDNIndexLoadingParallelism;
         if (useAsync)
         {
             // each index is parsed into its own slot, so they can be downloaded at the same time
             var parallelOptions = new ParallelOptions
             {
-                MaxDegreeOfParallelism = client.CreateArgs.ParallelCDNIndexLoading ? client.CreateArgs.MaxCDNIndexLoadingParallelism : 1,
+                MaxDegreeOfParallelism = maxParallelism,
                 CancellationToken = cancellationToken
             };
             await Parallel.ForEachAsync(Enumerable.Range(0, Archives.Count), parallelOptions, async (index, token) =>
@@ -123,11 +124,11 @@ public class CDNIndexHandler : IDisposable
                 progress?.Increment(progressTotal);
             }).ConfigureAwait(false);
         }
-        else if (client.CreateArgs.ParallelCDNIndexLoading)
+        else if (maxParallelism != 1)
         {
             Parallel.ForEach(Archives, new ParallelOptions
             {
-                MaxDegreeOfParallelism = client.CreateArgs.MaxCDNIndexLoadingParallelism,
+                MaxDegreeOfParallelism = maxParallelism,
                 CancellationToken = cancellationToken
             }, (archive, _, index) =>
             {

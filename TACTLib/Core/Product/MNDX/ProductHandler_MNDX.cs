@@ -180,11 +180,31 @@ public partial class ProductHandler_MNDX : IProductHandler
             };
         }
 
+        int maxDegreeOfParallelism = client.CreateArgs.MaxDegreeOfParallelism;
+
+        if (maxDegreeOfParallelism == 1)
+        {
+            MNDXSearchResult search = new();
+
+            for (int i = 0; i < paths.Count; i++)
+            {
+                Resolve(i, search);
+
+                // only every 16384 files, so reporting costs nothing
+                if (((i + 1) & 0x3FFF) == 0)
+                    progress?.Report(50L * paths.Count + 50L * (i + 1), 100L * paths.Count);
+            }
+
+            Entries = [.. entries];
+            progress?.Complete();
+            return;
+        }
+
         // each file only reads the shared data, so they are looked up in parallel, with a search buffer per range
         long resolvedCount = 0;
         try
         {
-            Parallel.ForEach(Partitioner.Create(0, paths.Count, 16384), range =>
+            Parallel.ForEach(Partitioner.Create(0, paths.Count, 16384), new ParallelOptions { MaxDegreeOfParallelism = maxDegreeOfParallelism }, range =>
             {
                 var search = new MNDXSearchResult();
                 for (var i = range.Item1; i < range.Item2; i++) Resolve(i, search);

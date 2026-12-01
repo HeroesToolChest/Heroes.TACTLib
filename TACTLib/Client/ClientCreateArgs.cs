@@ -95,8 +95,23 @@ public record ClientCreateArgs
 
     public bool LoadCDNIndices { get; set; } = true;
     public ClientHandler? TryShareCDNIndexWithHandler { get; set; } = null;
-    public bool ParallelCDNIndexLoading { get; set; } = false;
-    public int MaxCDNIndexLoadingParallelism { get; set; } = 4;
+    /// <summary>
+    /// Gets or sets the most CDN indices that are loaded (read, or downloaded if they are not local) at a time when the storage is opened.
+    /// The default is 1, which loads them one at a time on the calling thread. -1 does not limit it; 0 and values less than -1 are not valid.
+    /// <para>
+    /// Each index is parsed into its own slot, so the order they finish in does not matter.
+    /// </para>
+    /// </summary>
+    public int MaxCDNIndexLoadingParallelism { get; set; } = 1;
+
+    /// <summary>
+    /// Gets or sets the most threads that work on the CPU is spread over: looking up the files of the root file when the storage is opened,
+    /// and decoding the blocks of a large file when it is read. The default is -1, which does not limit it; 1 does all of it on the calling thread.
+    /// <para>
+    /// It does not cover downloading the CDN indices, which is set by <see cref="MaxCDNIndexLoadingParallelism"/>.
+    /// </para>
+    /// </summary>
+    public int MaxDegreeOfParallelism { get; set; } = -1;
 
     public bool LoadRoot { get; set; } = true;
 }

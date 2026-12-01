@@ -26,7 +26,7 @@ public static class BLTEDecoder
 
     public static byte[] Decode(Span<byte> src)
     {
-        return DecodeCore(src, false, out _);
+        return DecodeCore(src, false, -1, out _);
     }
 
     /// <summary>
@@ -34,17 +34,18 @@ public static class BLTEDecoder
     /// A rented array may be longer than the decoded data. When <paramref name="isPooled"/> is <see langword="true"/>, the caller returns the array to the pool when it is done with it.
     /// </summary>
     /// <param name="src">The encoded data.</param>
+    /// <param name="maxDegreeOfParallelism">The most threads the blocks of a large file are decoded on; -1 does not limit it, and 1 decodes them on the calling thread.</param>
     /// <param name="decodedSize">The length of the decoded data at the start of the returned array.</param>
     /// <param name="isPooled">Whether the returned array was rented from the pool.</param>
     /// <returns>The decoded data.</returns>
-    internal static byte[] DecodePooled(Span<byte> src, out int decodedSize, out bool isPooled)
+    internal static byte[] DecodePooled(Span<byte> src, int maxDegreeOfParallelism, out int decodedSize, out bool isPooled)
     {
-        var output = DecodeCore(src, true, out decodedSize);
+        var output = DecodeCore(src, true, maxDegreeOfParallelism, out decodedSize);
         isPooled = PooledMemoryStream.ShouldPool(decodedSize);
         return output;
     }
 
-    private static unsafe byte[] DecodeCore(Span<byte> src, bool pooled, out int decodedSize)
+    private static unsafe byte[] DecodeCore(Span<byte> src, bool pooled, int maxDegreeOfParallelism, out int decodedSize)
     {
         if (src.IsEmpty) throw new ArgumentNullException(nameof(src));
 
@@ -100,9 +101,9 @@ public static class BLTEDecoder
         var output = pooled ? ArrayPool<byte>.Shared.Rent(decodedSize) : GC.AllocateUninitializedArray<byte>(decodedSize);
         try
         {
-            if (blocks.Length > 1 && decodedSize >= ParallelDecodeMinSize)
+            if (maxDegreeOfParallelism != 1 && blocks.Length > 1 && decodedSize >= ParallelDecodeMinSize)
             {
-                DecodeBlocksInParallel(span, blocks, output, decodedSize);
+                DecodeBlocksInParallel(span, blocks, output, decodedSize, maxDegreeOfParallelism);
                 return output;
             }
 
@@ -131,12 +132,12 @@ public static class BLTEDecoder
     }
 
     /// <summary>
-    /// A file that decodes to at least this many bytes, and has more than one block, has its blocks decoded in parallel.
+    /// A file that decodes to at least this many bytes, and has more than one block, has its blocks decoded in parallel (unless the parallelism is 1).
     /// </summary>
     private const int ParallelDecodeMinSize = 1024 * 1024;
 
     // Each block is decoded on its own (decryption uses the block index, not the previous block), into its own part of the output.
-    private static unsafe void DecodeBlocksInParallel(Span<byte> encoded, ReadOnlySpan<DataBlock> blocks, byte[] output, int decodedSize)
+    private static unsafe void DecodeBlocksInParallel(Span<byte> encoded, ReadOnlySpan<DataBlock> blocks, byte[] output, int decodedSize, int maxDegreeOfParallelism)
     {
         var encodedOffsets = new int[blocks.Length];
         var encodedSizes = new int[blocks.Length];
@@ -177,7 +178,7 @@ public static class BLTEDecoder
             var encodedAddress = (nint)pEncoded;
             var outputAddress = (nint)pOutput;
 
-            Parallel.For(0, encodedSizes.Length, i =>
+            Parallel.For(0, encodedSizes.Length, new ParallelOptions { MaxDegreeOfParallelism = maxDegreeOfParallelism }, i =>
             {
                 try
                 {
